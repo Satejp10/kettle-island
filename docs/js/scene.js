@@ -6,9 +6,9 @@ import { clamp, cross, invert, look, mix, mul, norm, ortho, planes, seesBall, se
 // Light, haze and colour of the three looks, the same numbers as in the Blender file.
 // high = seen from above, eye = walking
 export const LOOKS = [
-  { name: 'Aurora night', haze: [0.014, 0.036, 0.070], high: [62, 0.012, 0.80], eye: [26, 0.0085, 0.86], lamp: 1.0, glow: 1.0, smoke: [0.075, 0.13, 0.16, 0.45], shine: 0.58, gain: [0.86, 1.0], over: 0.9, wind: 0.25 },
-  { name: 'First light', haze: [0.62, 0.53, 0.54], high: [66, 0.0070, 0.72], eye: [22, 0.0060, 0.74], lamp: 0.45, glow: 0.55, smoke: [0.80, 0.66, 0.60, 0.34], shine: 0.10, gain: [0.06, 0.0], over: 1.6, wind: 0.35 },
-  { name: 'Storm coming in', haze: [0.205, 0.325, 0.370], high: [63, 0.029, 0.96], eye: [15, 0.029, 0.985], lamp: 1.15, glow: 1.0, smoke: [0.22, 0.31, 0.34, 0.5], shine: 0.05, gain: [0.02, 0.12], over: 1.6, wind: 1.6 },
+  { name: 'Aurora night', haze: [0.014, 0.036, 0.070], high: [62, 0.012, 0.80], eye: [26, 0.0085, 0.86], lamp: 1.0, glow: 1.0, smoke: [0.075, 0.13, 0.16, 0.45], shine: 0.11, gain: [0.86, 1.0], over: 0.9, wind: 0.25 },
+  { name: 'First light', haze: [0.62, 0.53, 0.54], high: [66, 0.0070, 0.72], eye: [22, 0.0060, 0.74], lamp: 0.45, glow: 0.55, smoke: [0.80, 0.66, 0.60, 0.34], shine: 0.03, gain: [0.06, 0.0], over: 1.6, wind: 0.35 },
+  { name: 'Storm coming in', haze: [0.205, 0.325, 0.370], high: [63, 0.029, 0.96], eye: [15, 0.029, 0.985], lamp: 1.15, glow: 1.0, smoke: [0.22, 0.31, 0.34, 0.5], shine: 0.03, gain: [0.02, 0.12], over: 1.6, wind: 1.6 },
 ];
 export const LEVELS = {
   high: { px: 1.6, dots: 3.4e6, msaa: 4, sh: 4096, fine: 2816, mirror: 0.6, tree: 2.0, mtree: 0.5, ground: 0, flakes: 14000, soft: true, grass: 46 },
@@ -402,9 +402,10 @@ export class World {
     if (this.creatures.length) { this.use(this.lit.beast); for (const c of this.creatures) { const m = this.beasts[c.kind]; this.put('uBox', m.box); this.put('uM', c.m); this.put('uPose', c.pose); g.bindVertexArray(m.v); g.drawElements(g.TRIANGLES, m.n, m.type, 0); } }
     const gr = this.ground[main ? L.ground : 1]; this.use(this.lit.ground, { uLo: gr.lo, uEx: gr.ex }); this.pieces(gr, P, eye);
     this.use(this.lit.far, { uLo: this.far.lo, uEx: this.far.ex }); this.pieces(this.far, P, eye);
-    if (main) { this.use(this.lit.ice, { uLo: this.ice.lo, uEx: this.ice.ex, uMirror: this.mir.tex, uSize: [this.W, this.H], uShine: LOOKS.reduce((a, l, i) => a + l.shine * w[i], 0), uBlur: L.soft ? 1 : 0.6 }); g.bindVertexArray(this.ice.v); g.drawElements(g.TRIANGLES, 6, this.ice.type, 0); }
+    if (main) { this.use(this.lit.ice, { uLo: this.ice.lo, uEx: this.ice.ex, uMirror: this.mir.tex, uSize: [this.W, this.H], uShine: LOOKS.reduce((a, l, i) => a + l.shine * w[i], 0) }); g.bindVertexArray(this.ice.v); g.drawElements(g.TRIANGLES, 6, this.ice.type, 0); }
     this.use(this.p.sky, { uInv: invert(VP), uStars: main ? 1 : 0 }); g.bindVertexArray(this.empty); g.drawArrays(g.TRIANGLES, 0, 3);
     // things one can see through
+    g.colorMask(true, true, true, main);                      // smoke says nothing about how far away things are
     g.enable(g.BLEND); g.depthMask(false); g.blendFuncSeparate(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA, g.ONE, g.ONE_MINUS_SRC_ALPHA);
     const sm = [0, 1, 2, 3].map((i) => LOOKS.reduce((a, l, j) => a + l.smoke[i] * w[j], 0)); this.use(this.p.smoke, { uCol: sm, uGust: 0.8 + com.uWind * 0.9 }); g.bindVertexArray(this.empty);
     for (const [from, dr, shape] of this.smokes) { this.put('uFrom', from); this.put('uDrift', [...dr, 0]); this.put('uShape', shape); g.drawArrays(g.TRIANGLE_STRIP, 0, 50); }
@@ -416,7 +417,7 @@ export class World {
       g.bindVertexArray(this.flakes.v); g.drawArraysInstanced(g.TRIANGLE_STRIP, 0, 4, Math.min(n, this.flakes.n));
     }
     g.blendFunc(g.ONE, g.ONE); this.use(this.p.spark, { uFrom: com.uFireAt, uDrift: [2.0 + com.uWind * 2, -0.6 - com.uWind, 0], uPt: this.H / Math.tan(cam ? cam.fov / 2 : 0.4) }); g.bindVertexArray(this.empty); g.drawArrays(g.POINTS, 0, 46);
-    g.disable(g.BLEND); g.depthMask(true);
+    g.disable(g.BLEND); g.depthMask(true); g.colorMask(true, true, true, true);
   }
 }
 function perspectiveOf(fov, aspect) { const f = 1 / Math.tan(fov / 2), n = 0.07, o = new Float32Array(16); o[0] = f / aspect; o[5] = f; o[10] = -1.00001; o[11] = -1; o[14] = -2 * n; return o; }
