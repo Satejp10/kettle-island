@@ -52,8 +52,12 @@ body{position:fixed;inset:0;font:500 16px/1.35 "National Park","Gill Sans","Treb
 #dial button:nth-of-type(2){left:33.33%}
 #dial button:nth-of-type(3){right:0;border-radius:0 54px 54px 0}
 #needle{transform-origin:60px 60px;transition:transform 1.5s cubic-bezier(.3,1.7,.45,1)}
-#up{flex:none;display:block;width:46px;height:46px;margin-top:14px;padding:0;border:0;background:none;cursor:pointer;border-radius:50%;filter:drop-shadow(0 2px 4px #03101a80)}
-#up svg{display:block;width:100%;height:100%}
+#up,#tilt{flex:none;display:block;width:46px;height:46px;margin-top:14px;padding:0;border:0;background:none;cursor:pointer;border-radius:50%;filter:drop-shadow(0 2px 4px #03101a80)}
+#up svg,#tilt svg{display:block;width:100%;height:100%}
+#tilt,#tiltlabel{opacity:0;visibility:hidden;transition:opacity .8s ease,visibility .8s}
+.above #tilt,.above #tiltlabel{opacity:1;visibility:visible}
+#tilt[aria-pressed=false] .soft{filter:none}
+#tilt[aria-pressed=false] .rim,#tilt[aria-pressed=true] .bar{display:none}
 #up .boots,.above #up .crow{display:none}
 .above #up .boots{display:block}
 button:focus-visible{outline:3px solid #f4f1e6;outline-offset:2px}
@@ -66,11 +70,11 @@ button:focus-visible{outline:3px solid #f4f1e6;outline-offset:2px}
   .words{right:16px}
 }
 @media (max-height:460px){#title{font-size:2rem}}
-@media (prefers-reduced-motion:reduce){#needle,#still,#title,#hint,#side,#side span{transition-duration:.01s}}
+@media (prefers-reduced-motion:reduce){#needle,#still,#title,#hint,#side,#side span,#tilt{transition-duration:.01s}}
 </style>
 </head>
 <body>
-<canvas id="view" tabindex="0" aria-label="The island. Walk with W A S D or the arrow keys, H shows it from above, 1 2 3 change the weather."></canvas>
+<canvas id="view" tabindex="0" aria-label="The island. Walk with W A S D or the arrow keys, H shows it from above, T switches the tilt-shift blur there, 1 2 3 change the weather."></canvas>
 <img id="still" src="view.jpg" alt="" width="1920" height="1080" fetchpriority="high">
 <div id="stick" aria-hidden="true"><div id="knob"></div></div>
 <main class="words">
@@ -102,6 +106,15 @@ button:focus-visible{outline:3px solid #f4f1e6;outline-offset:2px}
     </svg>
   </button>
   <span id="uplabel">From above</span>
+  <button id="tilt" type="button" aria-pressed="true" aria-label="Tilt-shift blur" title="Tilt-shift (T)">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><defs><filter id="mist" x="-20%" y="-40%" width="140%" height="180%"><feGaussianBlur stdDeviation="1.1"/></filter><clipPath id="glass"><circle cx="24" cy="24" r="21"/></clipPath></defs>
+      <circle cx="24" cy="24" r="23.5" fill="#1d2326"/><circle cx="24" cy="24" r="21.6" fill="#e9e0c8"/><circle class="rim" cx="24" cy="24" r="21.9" fill="none" stroke="#a98847" stroke-width="2"/>
+      <g clip-path="url(#glass)"><g class="soft" filter="url(#mist)" fill="#4d7085"><path d="M8 17.500 12.500 6 17 17.500zM18.500 14.500 23 3.500 27.500 14.500zM29.500 17.500 34.500 5.500 39.500 17.500z"/><path d="M4 38.500q5-4.500 10.500-1.500 5-4 10.500 0 6-3.500 10 .5 4-2.500 9 1V48H4z"/></g>
+        <path fill="#26333b" d="M12.500 25.500 24 16.500 35.500 25.500 33.800 27.600 32 26.200V33.500H16V26.200L14.200 27.600z"/><path fill="#d98a35" d="M20 26h4v4h-4zM26 26h3v4h-3z"/></g>
+      <path class="bar" d="M9.500 38.500 38.500 9.500" stroke="#8c2f22" stroke-width="3.200" stroke-linecap="round"/>
+    </svg>
+  </button>
+  <span id="tiltlabel" aria-hidden="true">Tilt-shift on</span>
 </div>
 <noscript><p style="position:absolute;left:16px;top:16px">The island needs JavaScript to be walked on.</p></noscript>
 <script type="module" src="js/main.js"></script>

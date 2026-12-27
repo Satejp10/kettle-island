@@ -17,6 +17,7 @@ A small rocky island in a frozen lake, with a log cabin, a weather hut, a boatho
 | Walk | W A S D or the up and down arrows, Shift to run | Left thumb, push further to run |
 | Look | Drag, or click once and move the mouse (Esc lets it go), or the left and right arrows | Right thumb |
 | From above | The crow, or H. Drag to turn, scroll to come closer, click a place to stand there | The crow. Drag to turn, pinch to come closer, tap a place to stand there |
+| Tilt-shift, the blur that makes the island look like a small model | Only from above, on at first. The round button with the cabin, or T | The round button with the cabin |
 | Weather | The dial, or 1, 2, 3 | The dial |
 
 It needs a browser with WebGL 2: Chrome, Edge, Firefox or Safari from the last three years or so. The download is about 12 MB. The page picks how fine the picture is from the graphics chip, and makes it simpler if it runs slowly. To choose it yourself, add `?quality=high`, `medium`, `low` or `basic` to the address.

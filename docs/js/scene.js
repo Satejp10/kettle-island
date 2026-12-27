@@ -11,10 +11,10 @@ export const LOOKS = [
   { name: 'Storm coming in', haze: [0.205, 0.325, 0.370], high: [63, 0.029, 0.96], eye: [15, 0.029, 0.985], lamp: 1.15, glow: 1.0, smoke: [0.22, 0.31, 0.34, 0.5], shine: 0.03, gain: [0.02, 0.12], over: 1.6, wind: 1.6 },
 ];
 export const LEVELS = {
-  high: { px: 1.6, dots: 3.4e6, msaa: 4, sh: 4096, fine: 2816, mirror: 0.6, tree: 2.0, mtree: 0.5, ground: 0, flakes: 14000, soft: true, grass: 46 },
-  medium: { px: 1.3, dots: 2.1e6, msaa: 4, sh: 2560, fine: 2048, mirror: 0.45, tree: 1.15, mtree: 0.3, ground: 0, flakes: 9000, soft: true, grass: 30 },
-  low: { px: 1.25, dots: 1.0e6, msaa: 2, sh: 2048, fine: 1408, mirror: 0.42, tree: 0.5, mtree: 0.16, ground: 1, flakes: 3600, soft: false, grass: 18 },
-  basic: { px: 1.0, dots: 5.5e5, msaa: 0, sh: 1536, fine: 1024, mirror: 0.32, tree: 0.3, mtree: 0.1, ground: 1, flakes: 1600, soft: false, grass: 12 },
+  high: { px: 1.6, dots: 3.4e6, msaa: 4, sh: 4096, fine: 2816, mirror: 0.6, tree: 2.0, mtree: 0.5, ground: 0, flakes: 14000, soft: true, grass: 46, lens: 56 },
+  medium: { px: 1.3, dots: 2.1e6, msaa: 4, sh: 2560, fine: 2048, mirror: 0.45, tree: 1.15, mtree: 0.3, ground: 0, flakes: 9000, soft: true, grass: 30, lens: 40 },
+  low: { px: 1.25, dots: 1.0e6, msaa: 2, sh: 2048, fine: 1408, mirror: 0.42, tree: 0.5, mtree: 0.16, ground: 1, flakes: 3600, soft: false, grass: 18, lens: 26 },
+  basic: { px: 1.0, dots: 5.5e5, msaa: 0, sh: 1536, fine: 1024, mirror: 0.32, tree: 0.3, mtree: 0.1, ground: 1, flakes: 1600, soft: false, grass: 12, lens: 18 },
 };
 const OFFS = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [2, 0], [2, 1], [2, 2]];
 const FINE = [-38, -28, 78, 64], CRACK = [-51, -31, 106, 68];
@@ -53,6 +53,7 @@ export class World {
     this.scale = 1; this.time = 0;
     this.w = [1, 0, 0];                                      // share of each look
     this.sunLook = 0; this.sunFade = 1; this.height = 0;     // height: 0 walking, 1 seen from above
+    this.tilt = 0;                                           // how much tilt-shift from above: 0 none, 1 all of it
     this.steps = []; this.push = [0, 0, -99, 0];
     this.empty = g.createVertexArray();
   }
@@ -105,7 +106,7 @@ export class World {
     p.slope = this.program(S.quadV, S.slopeF); p.slopeFine = this.program(S.quadV, S.slopeF, '#define PRESS\n'); p.press = this.program(S.pressV, S.pressF);
     p.depth = this.program(S.depthV('solid'), S.depthF); p.depthPlant = this.program(S.depthV('plant'), S.depthF);
     p.sky = this.program(S.skyV, S.skyF); p.smoke = this.program(S.smokeV, S.smokeF); p.veil = this.program(S.veilV, S.veilF); p.flake = this.program(S.flakeV, S.flakeF); p.spark = this.program(S.sparkV, S.sparkF);
-    p.bright = this.program(S.quadV, S.brightF); p.down = this.program(S.quadV, S.downF); p.up = this.program(S.quadV, S.upF); p.final = this.program(S.quadV, S.finalF);
+    p.bright = this.program(S.quadV, S.brightF); p.down = this.program(S.quadV, S.downF); p.up = this.program(S.quadV, S.upF); p.final = this.program(S.quadV, S.finalF); p.half = this.program(S.quadV, S.halfF);
   }
   set(soft) {                                                // the programs that draw the lit world, with soft or plain shadow edges
     const d = soft ? '#define SOFT\n' : ''; this.sets ||= {};
@@ -260,7 +261,7 @@ export class World {
   // ---------------------------------------------------------------- what depends on the picture level
   setLevel(name, first) {
     const g = this.gl, L = LEVELS[name]; this.level = L; this.levelName = name;
-    this.lit = this.set(L.soft);
+    this.lit = this.set(L.soft); this.lenses ||= {}; this.p.soft = this.lenses[L.lens] ||= this.program(S.quadV, S.softF(L.lens));
     if (!this.shadow || this.shadow.n !== L.sh) {
       if (this.shadow) { g.deleteTexture(this.shadow.t.t); this.shadow.f.forEach((f) => g.deleteFramebuffer(f)); }
       const t = this.tex(g.TEXTURE_2D_ARRAY, { TEXTURE_MAG_FILTER: g.LINEAR, TEXTURE_MIN_FILTER: g.LINEAR, TEXTURE_WRAP_S: g.CLAMP_TO_EDGE, TEXTURE_WRAP_T: g.CLAMP_TO_EDGE, TEXTURE_COMPARE_MODE: g.COMPARE_REF_TO_TEXTURE, TEXTURE_COMPARE_FUNC: g.LEQUAL });
@@ -305,6 +306,7 @@ export class World {
     this.many = null;
     if (L.msaa) { const f = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, f); const n = Math.min(L.msaa, g.getParameter(g.MAX_SAMPLES)); buf(g.RGBA16F, W, H, n, g.COLOR_ATTACHMENT0); buf(g.DEPTH_COMPONENT24, W, H, n, g.DEPTH_ATTACHMENT); this.many = { f, w: W, h: H }; K.push({ f }); }
     const mw = Math.max(2, Math.round(W * L.mirror)), mh = Math.max(2, Math.round(H * L.mirror)); this.mir = make(mw, mh, true); g.bindFramebuffer(g.FRAMEBUFFER, this.mir.f); buf(g.DEPTH_COMPONENT24, mw, mh, 0, g.DEPTH_ATTACHMENT);
+    this.half = make(Math.max(1, W >> 1), Math.max(1, H >> 1), true); this.blurred = make(this.half.w, this.half.h);
     this.glow = []; for (let a = W >> 1, b = H >> 1, i = 0; i < 7 && a > 3 && b > 3; i++, a >>= 1, b >>= 1) this.glow.push([make(a, b), make(a, b)]);
   }
 
@@ -363,7 +365,7 @@ export class World {
     g.disable(g.POLYGON_OFFSET_FILL);
   }
 
-  // cam: { eye, dir, up, fov (up and down, radians) }
+  // cam: { eye, dir, up, fov (up and down, radians), sharp: the place tilt-shift keeps sharp }
   draw(time, cam) {
     const g = this.gl, com = this.common, h = this.head, w = this.w, L = this.level, H = this.height; this.time = time; this.tris = 0;
     if (g.isContextLost()) return;
@@ -392,7 +394,15 @@ export class World {
     this.quad(this.p.bright, G[0][0], { uIn: this.pic.tex, uTexel: [0.5 / G[0][0].w, 0.5 / G[0][0].h], uOver: mixed((l) => l.over) });
     for (let i = 1; i < n; i++) this.quad(this.p.down, G[i][0], { uIn: G[i - 1][0].tex, uTexel: [1 / G[i - 1][0].w, 1 / G[i - 1][0].h] });
     let last = G[n - 1][0]; for (let i = n - 2; i >= 0; i--) { this.quad(this.p.up, G[i][1], { uIn: last.tex, uAdd: G[i][0].tex, uTexel: [0.5 / last.w, 0.5 / last.h] }); last = G[i][1]; }
-    this.quad(this.p.final, null, { uIn: this.pic.tex, uBloom: last.tex, uAdd: 0.35, uGain: 2 ** mixed((l) => mix(l.gain[1], l.gain[0], H)) });
+    // tilt-shift: an upright sheet through cam.sharp, square to the way the camera looks, stays sharp
+    const T = this.tilt * H * H, band = [0, 0, 0, 0], side = Math.min(this.H, this.W * 0.9), most = 0.016 * side;
+    if (T > 0.002 && cam.sharp) {
+      const d = norm(cam.dir), l = Math.hypot(d[0], d[1]) || 1e-3, far = Math.hypot(...eye.map((v, i) => v - cam.sharp[i])) || 1, h = this.half;
+      band[0] = ((eye[0] - cam.sharp[0]) * d[0] + (eye[1] - cam.sharp[1]) * d[1]) / l / far; band[1] = l / far; band[2] = -d[2] * Math.tan(cam.fov / 2) / far; band[3] = T * 0.105 * side;
+      this.quad(this.p.half, h, { uIn: this.pic.tex, uBand: band, uMost: most }); g.bindTexture(g.TEXTURE_2D, h.tex.t); g.generateMipmap(g.TEXTURE_2D);
+      this.quad(this.p.soft, this.blurred, { uIn: h.tex, uTexel: [0.5 / h.w, 0.5 / h.h], uMost: most });
+    }
+    this.quad(this.p.final, null, { uIn: this.pic.tex, uBloom: last.tex, uSoft: this.blurred.tex, uBand: band, uMost: most, uAdd: 0.35, uGain: 2 ** mixed((l) => mix(l.gain[1], l.gain[0], H)) });
   }
 
   scene(VP, eye, k, pass, cam) {
@@ -405,7 +415,7 @@ export class World {
     if (main) { this.use(this.lit.ice, { uLo: this.ice.lo, uEx: this.ice.ex, uMirror: this.mir.tex, uSize: [this.W, this.H], uShine: LOOKS.reduce((a, l, i) => a + l.shine * w[i], 0) }); g.bindVertexArray(this.ice.v); g.drawElements(g.TRIANGLES, 6, this.ice.type, 0); }
     this.use(this.p.sky, { uInv: invert(VP), uStars: main ? 1 : 0 }); g.bindVertexArray(this.empty); g.drawArrays(g.TRIANGLES, 0, 3);
     // things one can see through
-    g.colorMask(true, true, true, main);                      // smoke says nothing about how far away things are
+    g.colorMask(true, true, true, false);                     // smoke and snowflakes say nothing about how far away things are
     g.enable(g.BLEND); g.depthMask(false); g.blendFuncSeparate(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA, g.ONE, g.ONE_MINUS_SRC_ALPHA);
     const sm = [0, 1, 2, 3].map((i) => LOOKS.reduce((a, l, j) => a + l.smoke[i] * w[j], 0)); this.use(this.p.smoke, { uCol: sm, uGust: 0.8 + com.uWind * 0.9 }); g.bindVertexArray(this.empty);
     for (const [from, dr, shape] of this.smokes) { this.put('uFrom', from); this.put('uDrift', [...dr, 0]); this.put('uShape', shape); g.drawArrays(g.TRIANGLE_STRIP, 0, 50); }
