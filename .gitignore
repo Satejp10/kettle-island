@@ -1,0 +1,8 @@
+# made by the scripts, never by hand
+source/work/
+source/tests/node_modules/
+source/tests/package-lock.json
+source/tests/page_web.mjs
+blender/out/
+__pycache__/
+*.blend1

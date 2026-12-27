@@ -1,0 +1,15 @@
+{
+  "name": "kettle-island-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "walk": "node tw.mjs",
+    "desk": "./draw.sh desk.mjs",
+    "phone": "TOUCH=1 W=390 H=844 ./draw.sh phone.mjs"
+  },
+  "dependencies": {
+    "gl": "^10.0.0-rc.3",
+    "jsdom": "^31.3.0",
+    "pngjs": "^7.0.0"
+  }
+}

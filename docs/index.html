@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kettle Island</title>
+<meta name="description" content="A small island on a frozen lake. Walk across the ice, climb to the weather hut, and turn the dial from aurora to first light to storm.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d2233">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Kettle Island">
+<meta property="og:description" content="A small island on a frozen lake to walk around, under an aurora, at first light or in a storm.">
+<meta property="og:url" content="https://satejp10.github.io/kettle-island/">
+<meta property="og:image" content="https://satejp10.github.io/kettle-island/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A log cabin with lit windows on a rocky island in a frozen lake, green aurora above">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" as="image" href="view.jpg">
+<link rel="preload" as="font" type="font/woff2" href="font/national-park.woff2" crossorigin>
+<link rel="modulepreload" href="js/main.js">
+<style>
+@font-face{font-family:"National Park";src:url(font/national-park.woff2) format("woff2");font-weight:200 800;font-display:swap}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none;background:#0d2233}
+body{position:fixed;inset:0;font:500 16px/1.35 "National Park","Gill Sans","Trebuchet MS",sans-serif;color:#f4f1e6;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none}
+#view,#still{position:absolute;inset:0;width:100%;height:100%;display:block}
+#still{object-fit:cover;transition:opacity 1.1s ease;pointer-events:none}
+#view{touch-action:none;cursor:grab;outline:none}
+.held #view{cursor:grabbing}
+.ready #still{opacity:0}
+.words{position:absolute;left:clamp(16px,3.2vw,44px);right:16px;bottom:clamp(20px,4.4vh,44px);pointer-events:none;text-shadow:0 1px 2px #06131dcc,0 0 14px #06131d99}
+#title{font-size:clamp(2.1rem,1.4rem + 3vw,3.7rem);line-height:1;font-weight:700;letter-spacing:.01em;opacity:0;transition:opacity .9s ease}
+#title.on{opacity:1}
+#start{margin-top:12px;max-width:34rem;transition:opacity .6s ease}
+.ready #start{display:none}
+#bar{height:3px;width:min(260px,70vw);margin-top:10px;background:#f4f1e63d}
+#line{height:100%;background:#f4f1e6;transform:scaleX(0);transform-origin:0 0}
+.failed #bar{display:none}
+#hint{margin-top:12px;opacity:0;transition:opacity .9s ease}
+#hint.on{opacity:1}
+#hint p{margin-top:2px}
+#side{position:absolute;top:clamp(12px,2.6vh,26px);right:clamp(12px,1.9vw,26px);width:108px;display:flex;flex-direction:column;align-items:center;opacity:0;visibility:hidden;transition:opacity .9s ease}
+.ready #side{opacity:1;visibility:visible}
+#side span{margin-top:6px;font-size:13px;line-height:1.2;text-align:center;font-weight:600;transition:opacity .8s ease;text-shadow:0 1px 2px #06131de6,0 0 10px #06131dcc}
+.quiet #side span{opacity:0}
+.locked #side{opacity:.5}
+#dial{flex:none;position:relative;width:108px;height:108px;filter:drop-shadow(0 3px 5px #03101a80)}
+#dial svg{display:block;width:100%;height:100%}
+#dial button{position:absolute;top:0;height:100%;width:33.34%;padding:0;border:0;background:none;cursor:pointer;border-radius:0}
+#dial button:nth-of-type(1){left:0;border-radius:54px 0 0 54px}
+#dial button:nth-of-type(2){left:33.33%}
+#dial button:nth-of-type(3){right:0;border-radius:0 54px 54px 0}
+#needle{transform-origin:60px 60px;transition:transform 1.5s cubic-bezier(.3,1.7,.45,1)}
+#up{flex:none;display:block;width:46px;height:46px;margin-top:14px;padding:0;border:0;background:none;cursor:pointer;border-radius:50%;filter:drop-shadow(0 2px 4px #03101a80)}
+#up svg{display:block;width:100%;height:100%}
+#up .boots,.above #up .crow{display:none}
+.above #up .boots{display:block}
+button:focus-visible{outline:3px solid #f4f1e6;outline-offset:2px}
+#stick{position:absolute;left:-52px;top:-52px;width:104px;height:104px;border-radius:50%;border:2px solid #f4f1e680;opacity:0;transition:opacity .25s;pointer-events:none}
+#stick.on{opacity:1}
+#knob{position:absolute;left:28px;top:28px;width:44px;height:44px;border-radius:50%;background:#f4f1e699}
+@media (max-width:600px),(max-height:460px){
+  #side{width:96px}
+  #dial{width:96px;height:96px}
+  .words{right:16px}
+}
+@media (max-height:460px){#title{font-size:2rem}}
+@media (prefers-reduced-motion:reduce){#needle,#still,#title,#hint,#side,#side span{transition-duration:.01s}}
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="The island. Walk with W A S D or the arrow keys, H shows it from above, 1 2 3 change the weather."></canvas>
+<img id="still" src="view.jpg" alt="" width="1920" height="1080" fetchpriority="high">
+<div id="stick" aria-hidden="true"><div id="knob"></div></div>
+<main class="words">
+  <h1 id="title" class="on">Kettle Island</h1>
+  <div id="start"><p id="loading" role="status">Fetching the island</p><div id="bar" aria-hidden="true"><div id="line"></div></div></div>
+  <div id="hint"></div>
+</main>
+<div id="side">
+  <div id="dial" role="group" aria-label="Weather">
+    <svg viewBox="0 0 120 120" aria-hidden="true">
+      <defs><radialGradient id="face" cx=".42" cy=".34" r=".8"><stop offset="0" stop-color="#f6f0df"/><stop offset=".62" stop-color="#e9e0c8"/><stop offset="1" stop-color="#c9bc9b"/></radialGradient></defs>
+      <circle cx="60" cy="60" r="59" fill="#1d2326"/><circle cx="60" cy="60" r="55.5" fill="none" stroke="#9c7f48" stroke-width="4"/><circle cx="60" cy="60" r="57.6" fill="none" stroke="#d4b678" stroke-width=".8"/>
+      <circle cx="60" cy="60" r="53" fill="url(#face)"/>
+      <path d="M15.0 50.4L9.1 49.2M18.3 40.6L13.8 38.4M23.8 31.7L19.0 28.0M31.1 24.3L27.9 20.4M39.8 18.7L37.2 13.3M49.7 15.2L48.5 10.3M60.0 14.0L60.0 8.0M70.3 15.2L71.5 10.3M80.2 18.7L82.8 13.3M88.9 24.3L92.1 20.4M96.2 31.7L101.0 28.0M101.7 40.6L106.2 38.4M105.0 50.4L110.9 49.2" stroke="#26333b" stroke-width="1.3"/>
+      <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <g transform="translate(31.5 43.5) scale(1.12)"><path d="M-9.5 7.500q-1.5-8 1-14" stroke="#2f8f73" stroke-width="3.4"/><path d="M-3 9.500q-2-9 .600-17" stroke="#3ba07a" stroke-width="3.4"/><path d="M3.6 8.500q-1.6-8 1-15" stroke="#2a7f8c" stroke-width="3.4"/><path d="M9.8 5.500q-1-6 1-11" stroke="#5a5f9a" stroke-width="3"/></g>
+        <g transform="translate(60 28.5) scale(1.12)"><path d="M-6.5 4a6.5 6.5 0 0 1 13 0z" fill="#d98a35" stroke="none"/><path d="M-12 4H12M-8 7.800H8" stroke="#26333b" stroke-width="1.7"/><path d="M0-6.500V-10M-7-3.600l-2.6-2.600M7-3.600l2.6-2.6" stroke="#d98a35" stroke-width="2"/></g>
+        <g transform="translate(88.5 43.5) scale(1.08)" stroke="#4d7085" stroke-width="2"><path d="M-10-3.500H2.500q4.5 0 4.5-3.6 0-3-2.8-3-2.4 0-2.5 2.200M-7 1H9M-10 5.500H0.500q4 0 4 3 0 2.6-2.5 2.6-2 0-2.2-1.7"/><path d="M-9 9.800h.01M9.5 5.600h.01M-3.5-8h.01" stroke-width="3"/></g>
+      </g>
+      <g id="needle" style="transform:rotate(-58deg)"><path d="M57.4 77L58.2 60 59.5 41 60 38 60.5 41 61.8 60 62.6 77Z" fill="#8c2f22"/><circle cx="60" cy="60" r="5.4" fill="#a98847"/><circle cx="59" cy="58.8" r="2" fill="#e0c88e"/></g>
+    </svg>
+    <button type="button" aria-pressed="true" aria-label="Aurora night" title="Aurora night (1)"></button><button type="button" aria-pressed="false" aria-label="First light" title="First light (2)"></button><button type="button" aria-pressed="false" aria-label="Storm" title="Storm (3)"></button>
+  </div>
+  <span id="weather" role="status">Aurora night</span>
+  <button id="up" type="button" aria-pressed="false" aria-labelledby="uplabel" title="H">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="23.5" fill="#1d2326"/><circle cx="24" cy="24" r="21.6" fill="#e9e0c8"/>
+      <path class="crow" fill="#26333b" d="M5.5 20.500C10 15.5 16 15 20.5 18.200L22.3 13.800C23 12.3 25 12.3 25.7 13.800L26.2 15.2 28.6 16.2 26.8 17.2 27.5 18.200C32 15 38 15.5 42.5 20.5 40 20.2 38.5 20.6 37.4 21.6 35.4 21.2 34.2 21.7 33.2 23 31.4 22.9 30.3 23.7 29.4 25.2 28 26.4 27.2 28 27.2 30.200L29.4 35.2 26.4 34.2 24 36.2 21.6 34.2 18.6 35.2 20.8 30.200C20.8 28 20 26.4 18.6 25.2 17.7 23.7 16.6 22.9 14.8 23 13.8 21.7 12.6 21.2 10.6 21.6 9.5 20.6 8 20.2 5.5 20.500Z"/>
+      <g class="boots" fill="#26333b"><path d="M14.2 11.500c3.6-1 6 1.5 6 6 0 3.2-1.2 5-1.3 8l-6 .5c-.4-3-2.3-5-2.3-8.5 0-3 1.4-5.4 3.6-6zM13.2 28.300l5.7-.5c.6 3.6-.2 6-2.5 6.2-2.3.2-3.4-2-3.2-5.700zM32.8 15.500c-3.6-1-6 1.5-6 6 0 3.2 1.2 5 1.3 8l6 .5c.4-3 2.3-5 2.3-8.5 0-3-1.4-5.4-3.6-6zM33.8 32.300l-5.7-.5c-.6 3.6.2 6 2.5 6.2 2.3.2 3.4-2 3.2-5.700z"/></g>
+    </svg>
+  </button>
+  <span id="uplabel">From above</span>
+</div>
+<noscript><p style="position:absolute;left:16px;top:16px">The island needs JavaScript to be walked on.</p></noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

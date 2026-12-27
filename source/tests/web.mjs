@@ -1,0 +1,4 @@
+// Started by serve.py: the page fetches its world from the web server instead of the disk.
+import fs from 'fs'; import { fileURLToPath, pathToFileURL } from 'url'; const real = globalThis.fetch, here = (f) => fileURLToPath(new URL(f, import.meta.url)), WEB = pathToFileURL(process.env.WEB).href + '/';
+const src = fs.readFileSync(here('page.mjs'), 'utf8').replace("set('fetch', async (u) => { log.push('fetch ' + u); return new Response(file); });", "set('fetch', (u) => { const h = u.replace('" + WEB + "', 'http://127.0.0.1:8123/'); log.push('fetched ' + h); return globalThis.realFetch(h); });"); globalThis.realFetch = real; fs.writeFileSync(here('page_web.mjs'), src);
+const { I, spin, shot, log } = await import('./page_web.mjs'); await spin(5); shot('start'); console.log('started from the server:', I.state.shown, I.state.level, log.join(' | ')); process.exit(0);
