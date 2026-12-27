@@ -22,6 +22,9 @@ uniform vec2 uLamp;                      // strength of window light and of the 
 uniform mat4 uShM[2];                    // into the two shadow pictures: the island, the whole bay
 uniform sampler2DArrayShadow uSh;
 uniform float uShPx;
+uniform sampler2DArrayShadow uShO;       // the figure's own shadow, drawn anew for every picture
+uniform mat4 uShOM;
+uniform vec4 uMe, uLant;                 // the figure's feet and how much of it is there; its lantern and how strong it burns
 uniform sampler3D uNoise;                // four soft noises, repeating every 4 units
 const vec3 WARM = vec3(1.0, 0.50, 0.19), FIRE = vec3(1.0, 0.36, 0.09), SNOW = vec3(0.80, 0.83, 0.87);
 
@@ -42,8 +45,7 @@ vec3 around(vec3 n) {                    // free standing light from direction n
   return q.x * (n.x > 0.0 ? uCube[0] : uCube[3]) + q.y * (n.y > 0.0 ? uCube[1] : uCube[4]) + q.z * (n.z > 0.0 ? uCube[2] : uCube[5]);
 }
 float tap(vec2 u, float l, float z) { return texture(uSh, vec4(u, l, z)); }
-float shadow(vec3 p, vec3 n) {
-  if (uSunC.r + uSunC.b < 0.002) return 0.0;
+float standing(vec3 p, vec3 n) {
   vec3 q = (uShM[0] * vec4(p + n * 0.030, 1.0)).xyz;
   vec3 e = abs(q - 0.5);
   float l = 0.0, k = 1.15, away = 0.0;
@@ -62,6 +64,29 @@ float shadow(vec3 p, vec3 n) {
 #else
   return mix((tap(q.xy + vec2(r, 0.4 * r), l, q.z) + tap(q.xy + vec2(-r, -0.4 * r), l, q.z) + tap(q.xy + vec2(-0.4 * r, r), l, q.z) + tap(q.xy + vec2(0.4 * r, -r), l, q.z)) * 0.25, 1.0, away);
 #endif
+}
+float own(vec3 p) {                      // 0 in the figure's shadow
+  if (uMe.w < 0.01) return 1.0;
+  vec3 q = (uShOM * vec4(p, 1.0)).xyz, e = abs(q - 0.5);
+  if (max(e.x, max(e.y, e.z)) > 0.49) return 1.0;
+  float r = 1.3 / float(textureSize(uShO, 0).x), s = 0.0;
+  s += texture(uShO, vec4(q.xy + vec2(r, 0.4 * r), 0.0, q.z)) + texture(uShO, vec4(q.xy + vec2(-r, -0.4 * r), 0.0, q.z)) + texture(uShO, vec4(q.xy + vec2(-0.4 * r, r), 0.0, q.z)) + texture(uShO, vec4(q.xy + vec2(0.4 * r, -r), 0.0, q.z));
+  return mix(1.0, s * 0.25, uMe.w);
+}
+float shadow(vec3 p, vec3 n) {
+  if (uSunC.r + uSunC.b < 0.002) return 0.0;
+  return standing(p, n) * own(p + n * 0.02);
+}
+// the sky sees less of the ground right by the figure's feet
+float feet(vec3 p) { vec3 q = p - uMe.xyz; return 1.0 - uMe.w * 0.55 * exp(-dot(q.xy, q.xy) * 5.5) * smoothstep(0.7, 0.0, abs(q.z)); }
+// light of the lantern; whoever carries it stands in its way
+vec3 lantern(vec3 p, vec3 n) {
+  vec3 l = uLant.xyz - p; float d = dot(l, l);
+  if (uLant.w < 0.001 || d > 100.0) return vec3(0.0);
+  float a = 1.0 - d * 0.01, k = max(dot(n, l) / sqrt(d) * 0.86 + 0.14, 0.0);
+  vec2 b = p.xy - uLant.xy, c = uMe.xy - uLant.xy; float t = dot(c, b) / max(dot(b, b), 1e-4);
+  if (t > 0.0 && t < 1.0) k *= mix(1.0, smoothstep(0.02, 0.34, length(c - b * t)), 0.70 * smoothstep(1.9, 1.0, p.z - uMe.z) * smoothstep(1.0, 0.75, t));
+  return WARM * uLant.w * k * a * a / (d + 0.35);
 }
 float flick() { return 1.0 + 0.10 * sin(uTime * 9.1) * sin(uTime * 5.3 + 1.0) + 0.07 * sin(uTime * 14.7 + 2.0) + 0.05 * sin(uTime * 3.1); }
 float calm() { return 1.0 + 0.012 * sin(uTime * 2.3) * sin(uTime * 1.1); }
@@ -213,6 +238,18 @@ vec3 glowing(int m, float t) {
 }
 `;
 
+// ------------------------------------------------------------------ what stands between the eye and the figure opens up around it
+const GIVE = /* glsl */`
+uniform vec4 uHole;                      // where the figure is on the picture (dots), how far around it things in front give way, and how far off it is
+void giveWay() {
+  if (uHole.z < 1.0) return;
+  float near = uHole.w - 1.0 / gl_FragCoord.w; if (near < 0.7) return;
+  vec2 q = (gl_FragCoord.xy - uHole.xy) / uHole.z; if (q.y < 0.0) q.y *= 1.7;
+  float k = smoothstep(1.0, 0.55, length(q)) * smoothstep(0.7, 2.2, near);
+  if (k > fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))))) discard;
+}
+`;
+
 // ------------------------------------------------------------------ solid things
 export const solidV = COMMON + /* glsl */`
 in vec4 aP, aN, aL0, aL1, aL2;
@@ -229,16 +266,17 @@ void main() {
   vL = vec2(aL0.a * aL0.a, aL1.a * aL1.a) * uLMax;
   gl_Position = uVP * vec4(vW, 1.0);
 }`;
-export const solidF = COMMON + PAINT + /* glsl */`
+export const solidF = COMMON + PAINT + GIVE + /* glsl */`
 in vec3 vW, vN, vA; in vec2 vL;
 flat in int vM; flat in float vR;
 out vec4 o;
 void main() {
   if (vW.z < uClip) discard;
+  giveWay();
   vec3 n = normalize(vN), v = normalize(uEye - vW);
   if (!gl_FrontFacing && vM != M_SNOW) n = -n;
   vec3 c = paint(vM, vR, vW, n);
-  vec3 E = vA + vec3(0.008, 0.011, 0.015) + WARM * vL.x * uLamp.x * calm() + FIRE * vL.y * uLamp.y * flick();
+  vec3 E = (vA + vec3(0.008, 0.011, 0.015)) * feet(vW) + lantern(vW, n) + WARM * vL.x * uLamp.x * calm() + FIRE * vL.y * uLamp.y * flick();
   float nl = max(dot(n, uSunD), 0.0);
   vec3 sun = nl > 0.0 ? uSunC * nl * shadow(vW, n) : vec3(0.0);
   E += sun;
@@ -268,13 +306,14 @@ vec3 groundLight(vec2 p, vec3 n, out vec2 lamp) {
   return mix(uOpen, a, k);
 }
 `;
-export const groundF = COMMON + PAINT + SHEETS + /* glsl */`
+export const groundF = COMMON + PAINT + SHEETS + GIVE + /* glsl */`
 uniform sampler2D uFine, uCoarse, uGrain, uMarks;
 uniform vec4 uFBox, uCBox;
 in vec3 vW;
 out vec4 o;
 void main() {
   if (vW.z < uClip) discard;
+  giveWay();
   vec2 fu = (vW.xy - uFBox.xy) / uFBox.zw, cu = (vW.xy - uCBox.xy) / uCBox.zw;
   vec4 s = texture(uCoarse, cu);
   float ins = smoothstep(0.0, 0.02, min(min(fu.x, fu.y), min(1.0 - fu.x, 1.0 - fu.y)));
@@ -295,7 +334,7 @@ void main() {
   c = mix(c, vec3(0.30, 0.38, 0.52), s.z * 0.60);
   vec2 lamp; vec3 A = groundLight(vW.xy, n, lamp) * (1.0 - 0.35 * s.z);
   A *= 1.0 + 0.55 * dot(n.xy, (uCube[0].g - uCube[3].g) * vec2(1.0, 0.0) + (uCube[1].g - uCube[4].g) * vec2(0.0, 1.0)) / max(uCube[2].g, 0.01);
-  vec3 E = A + WARM * lamp.x * uLamp.x * calm() + FIRE * lamp.y * uLamp.y * flick();
+  vec3 E = A * feet(vW) + lantern(vW, n) + WARM * lamp.x * uLamp.x * calm() + FIRE * lamp.y * uLamp.y * flick();
   float nl = max(dot(n, uSunD), 0.0); vec3 sun = vec3(0.0);
   if (nl > 0.0) sun = uSunC * nl * shadow(vW, vec3(0.0, 0.0, 1.0));
   E += sun;
@@ -353,7 +392,7 @@ void main() {
   c = mix(c, vec3(0.24, 0.46, 0.53), min(sheet * 0.34 * (0.55 + 0.9 * n2.b), 0.75)); c = mix(c, vec3(0.30, 0.43, 0.48), (1.0 - smoothstep(0.0, 0.13, big)) * 0.10);
   c = mix(c, vec3(0.50, 0.62, 0.67), hair * 0.38); c = mix(c, vec3(0.72, 0.80, 0.84), line * 0.75); c = mix(c, SNOW * (0.92 + 0.14 * n3.g), dust);
   vec2 lamp; vec3 E = groundLight(vW.xy, vec3(0.0, 0.0, 1.0), lamp), sun = uSunC * shadow(vW, vec3(0.0, 0.0, 1.0));
-  E += WARM * lamp.x * uLamp.x + FIRE * lamp.y * uLamp.y * flick() + sun * max(uSunD.z, 0.0);
+  E = E * feet(vW) + lantern(vW, vec3(0.0, 0.0, 1.0)) + WARM * lamp.x * uLamp.x + FIRE * lamp.y * uLamp.y * flick() + sun * max(uSunD.z, 0.0);
   // Its skin: gentle hollows, crystal grain, and roughness too fine to see. Grain too far off to be seen counts as roughness.
   float close = smoothstep(26.0, 3.0, d), rough = mix(0.016, 0.080, max(frost, max(line, hair * 0.6))) + (1.0 - close) * 0.012;
   vec2 s = (noise(vW * 0.55).rg - 0.5) * 0.040 + g1.xy * 0.034 * smoothstep(45.0, 8.0, d) + g2.xy * 0.055 * close, h = -v.xy / max(length(v.xy), 1e-4);
@@ -418,7 +457,7 @@ void main() {
   vA = around(vN) * mix(0.55, 1.25, a.z) * mix(0.25, 1.0, vO);
   gl_Position = uVP * vec4(vW, 1.0);
 }`;
-export const plantF = COMMON + PAINT + /* glsl */`
+export const plantF = COMMON + PAINT + GIVE + /* glsl */`
 in vec3 vW, vN, vA, vL; flat in int vM; flat in vec2 vR; in float vO;
 uniform float uNear;
 out vec4 o;
@@ -426,12 +465,13 @@ void main() {
   if (vW.z < uClip) discard;
   float d = distance(vW, uEye);
   if (d < uNear && fract(dot(floor(gl_FragCoord.xy), vec2(0.754877, 0.569840))) > smoothstep(uNear * 0.35, uNear, d)) discard;   // twigs right before the eye melt away
+  giveWay();
   vec3 n = normalize(vN), c;
   if (!gl_FrontFacing) n = -n;
   if (vM == M_NEEDLE) c = mix(mix(vec3(0.016, 0.030, 0.034), vec3(0.030, 0.046, 0.042), vR.y), mix(vec3(0.050, 0.085, 0.090), vec3(0.080, 0.110, 0.098), vR.y), vR.x);
   else if (vM == M_NEEDLESNOW) c = gl_FrontFacing ? mix(mix(vec3(0.44, 0.53, 0.60), vec3(0.60, 0.66, 0.71), vR.y), mix(vec3(0.74, 0.79, 0.84), vec3(0.84, 0.86, 0.885), vR.y), vR.x) : vec3(0.05, 0.08, 0.085);
   else c = paint(vM, vR.x, vW, n);
-  vec3 E = vA + WARM * vL.x * uLamp.x * calm() + FIRE * vL.y * uLamp.y * flick();
+  vec3 E = vA + lantern(vW, n) + WARM * vL.x * uLamp.x * calm() + FIRE * vL.y * uLamp.y * flick();
   float nl = dot(n, uSunD); nl = max(nl, 0.0);
   if (nl > 0.0) E += uSunC * nl * shadow(vW, n);
   o = vec4(mix(c * E, uHazeC, haze(vW)), gl_FragCoord.w);
@@ -579,6 +619,43 @@ void main() {
   }
   vW = (uM * vec4(p, 1.0)).xyz; vN = normalize(mat3(uM) * n); vM = int(aN.z + 0.5); vR = vec2(aN.w / 255.0, 0.5); vO = 1.0;
   vA = around(vN) * 1.1 * mix(0.5, 1.0, aP.w * aP.w); vL = vec3(0.0, 0.0, 1.0); gl_Position = uVP * vec4(vW, 1.0);
+}`;
+
+// ------------------------------------------------------------------ the figure: every corner follows one or two bones
+export const personV = (kind) => (kind === 'depth' ? HEAD : COMMON) + /* glsl */`
+in vec4 aP, aN, aL0, aL1;                // place, way it faces, colour and glow, two bones with their shares
+uniform mat4 uVP, uB[17];
+` + (kind === 'depth' ? /* glsl */`
+void main() { float k = aL1.z / 255.0; gl_Position = uVP * ((uB[int(aL1.x + 0.5)] * (1.0 - k) + uB[int(aL1.y + 0.5)] * k) * vec4(aP.xyz, 1.0)); }` : /* glsl */`
+uniform sampler3D uAirA, uAirB; uniform vec3 uAirLo, uAirDim; uniform float uLMax;
+out vec3 vW, vN, vA, vC, vQ; out vec2 vL, vK;
+void main() {
+  float k = aL1.z / 255.0; mat4 m = uB[int(aL1.x + 0.5)] * (1.0 - k) + uB[int(aL1.y + 0.5)] * k;
+  vW = (m * vec4(aP.xyz, 1.0)).xyz; vN = normalize(mat3(m) * aN.xyz); vC = aL0.rgb * aL0.rgb; vQ = aP.xyz; vK = vec2(aL1.w / 255.0, aL0.a);
+  vec3 c = (uMe.xyz + vec3(0.0, 0.0, 1.0) - uAirLo + 0.5) / uAirDim, e = abs(c - 0.5); float out_ = smoothstep(0.47, 0.5, max(e.x, max(e.y, e.z)));
+  vec4 a = mix(texture(uAirA, c), vec4(0.0, 0.0, 0.88, 0.0), out_); a.xyz *= a.xyz;
+  vec3 dir = texture(uAirB, c).xyz * 2.0 - 1.0; float dl = length(dir);
+  float f = mix(0.35, clamp(dot(vN, dir / max(dl, 0.01)) * 0.7 + 0.3, 0.05, 1.0), min(dl * 1.2, 1.0));
+  vL = a.xy * uLMax * f; vA = around(vN) * mix(0.55, 1.25, a.z);
+  gl_Position = uVP * vec4(vW, 1.0);
+}`);
+export const personF = COMMON + /* glsl */`
+in vec3 vW, vN, vA, vC, vQ; in vec2 vL, vK;
+uniform float uGlow;
+out vec4 o;
+void main() {
+  if (vW.z < uClip) discard;
+  float d = distance(vW, uEye);
+  if (fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) > smoothstep(0.7, 1.9, d) * uMe.w) discard;      // not in one's own eyes
+  vec3 n = normalize(vN), v = (uEye - vW) / d, c = vC;
+  vec4 b = noise(vQ * vec3(6.0, 6.0, 2.6)), g = noise(vQ * 21.0);                            // brush strokes that go along with it
+  c *= 0.80 + 0.42 * smoothstep(0.34, 0.66, b.r); c *= 1.0 + 0.5 * (g.g - 0.5) * smoothstep(20.0, 5.0, d);
+  c = mix(c, SNOW, smoothstep(0.62, 0.95, n.z) * smoothstep(0.40, 0.58, b.g) * 0.55 * smoothstep(1.3, 1.6, vQ.z));       // a little snow on cap, shoulders and blanket
+  vec3 E = (vA * 1.2 + WARM * uLant.w * (0.085 + 0.06 * max(-n.z, 0.0))) * vK.x + lantern(vW, n) * 0.8 + WARM * vL.x * uLamp.x * calm() + FIRE * vL.y * uLamp.y * flick();
+  float nl = max(dot(n, uSunD), 0.0); if (nl > 0.0) E += uSunC * nl * shadow(vW, n);
+  vec3 col = c * E + around(n) * pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.16 * vK.x;
+  if (vK.y > 0.5) col = vec3(1.0, 0.55, 0.20) * mix(1.6, 7.0, min(uGlow, 1.0)) * calm();
+  o = vec4(mix(col, uHazeC, haze(vW)), gl_FragCoord.w);
 }`;
 
 // ------------------------------------------------------------------ last steps

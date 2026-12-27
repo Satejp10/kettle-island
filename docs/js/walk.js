@@ -49,10 +49,58 @@ export class Land {
     }
     return null;
   }
+  // is the straight line from a to b good to walk on?
+  open(a, b) {
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(l / 0.08)); let z = this.floor(a[0], a[1]);
+    for (let i = 1; i <= n; i++) { const x = mix(a[0], b[0], i / n), y = mix(a[1], b[1], i / n), q = this.floor(x, y); if (this.room(x, y) < 0.05 || Math.abs(q - z) > 0.15) return false; z = q; }
+    return true;
+  }
+  // the way from a to b on foot: the corners it goes round, or null. A* over the walking map, 10 cm to a cell
+  route(a, b) {
+    const { w: W, h: H, box, res } = this.n, D = this.d, Z = this.z, N = W * H, m = this.maze ||= { g: new Float32Array(N), from: new Int32Array(N), seen: new Uint16Array(N), done: new Uint16Array(N), round: 0, id: new Int32Array(N), key: new Float32Array(N) };
+    if (++m.round > 65000) { m.seen.fill(0); m.done.fill(0); m.round = 1; }
+    const { g, from, seen, done, id, key, round } = m, ok = (i) => D[i] > 134, at = (i) => [box[0] + (i % W) * res, box[1] + ((i / W) | 0) * res];
+    const cell = (p) => { const x = Math.round((p[0] - box[0]) / res), y = Math.round((p[1] - box[1]) / res); for (let r = 0; r < 14; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { if (Math.max(Math.abs(i), Math.abs(j)) !== r || x + i < 1 || y + j < 1 || x + i > W - 2 || y + j > H - 2) continue; const k = (y + j) * W + x + i; if (ok(k)) return k; } return -1; };
+    const s = cell(a), e = cell(b); if (s < 0 || e < 0) return null;
+    const ex = e % W, ey = (e / W) | 0, guess = (i) => { const x = Math.abs(i % W - ex), y = Math.abs(((i / W) | 0) - ey); return (Math.max(x, y) + 0.414 * Math.min(x, y)) * 1.3; };
+    let n = 0; const push = (i, k) => { let c = n++; while (c) { const p = (c - 1) >> 1; if (key[p] <= k) break; key[c] = key[p]; id[c] = id[p]; c = p; } key[c] = k; id[c] = i; };
+    const pop = () => { const top = id[0], k = key[--n], i = id[n]; let c = 0; for (;;) { let q = 2 * c + 1; if (q >= n) break; if (q + 1 < n && key[q + 1] < key[q]) q++; if (key[q] >= k) break; key[c] = key[q]; id[c] = id[q]; c = q; } key[c] = k; id[c] = i; return top; };
+    const to = [1, -1, W, -W, W + 1, W - 1, 1 - W, -W - 1];
+    g[s] = 0; seen[s] = round; from[s] = s; push(s, guess(s));
+    while (n) {
+      const i = pop(); if (i === e) break; if (done[i] === round) continue; done[i] = round; const gi = g[i], zi = Z[i];
+      for (let q = 0; q < 8; q++) {
+        const j = i + to[q]; if (j < 0 || j >= N) continue; const r = D[j]; if (r <= 134 || done[j] === round) continue;
+        const l = q < 4 ? 1 : 1.414, up = Math.abs(Z[j] - zi) / 512; if (up > 0.2 * l) continue;
+        const c = gi + l + up * 6 + (r < 165 ? (165 - r) * 0.05 : 0);                                                          // rather not squeeze past things
+        if (seen[j] === round && c >= g[j]) continue; if (n >= N) return null; seen[j] = round; g[j] = c; from[j] = i; push(j, c + guess(j));
+      }
+    }
+    if (seen[e] !== round) return null;
+    const line = [at(e)]; for (let i = e; i !== s;) { i = from[i]; line.push(at(i)); } line.reverse();
+    const out = [line[0]]; for (let i = 0; i < line.length - 1;) { let j = Math.min(line.length - 1, i + 160); while (j > i + 1 && !this.open(line[i], line[j])) j = i + Math.max(1, ((j - i) * 0.75) | 0); out.push(line[j]); i = j; }
+    return out;
+  }
+}
+
+// A walk to a place somebody pointed at: which way to go now, until it is there or something keeps it from going on.
+export class Trip {
+  constructor(land, from, to, run) { this.land = land; this.line = land.route(from, to); this.i = 1; this.run = run; this.end = this.line && this.line[this.line.length - 1]; this.time = 0; this.was = [...from]; this.tries = 0; }
+  // [east, north], at most 1 long; null when it is over
+  tick(dt, p) {
+    const L = this.line; if (!L) return null;
+    const left = Math.hypot(this.end[0] - p[0], this.end[1] - p[1]); if (left < 0.12) return null;
+    while (this.i < L.length - 1 && (Math.hypot(L[this.i][0] - p[0], L[this.i][1] - p[1]) < 0.16 || this.land.open(p, L[this.i + 1]))) this.i++;
+    if ((this.time += dt) > 0.9) {
+      if (Math.hypot(this.was[0] - p[0], this.was[1] - p[1]) < 0.12) { if (++this.tries > 2) return null; this.line = this.land.route(p, this.end); this.i = 1; if (!this.line) return null; }
+      this.time = 0; this.was = [...p];
+    }
+    const q = this.line[Math.min(this.i, this.line.length - 1)], x = q[0] - p[0], y = q[1] - p[1], l = Math.hypot(x, y) || 1, k = clamp(left / (this.run ? 1.1 : 0.55), 0.3, 1); return [x / l * k, y / l * k];
+  }
 }
 
 export class Walker {
-  constructor(land, world) { this.land = land; this.world = world; this.p = [3.6, -22.4]; this.z = land.floor(3.6, -22.4); this.v = [0, 0]; this.yaw = 0.199; this.pitch = 0.128; this.far = 0; this.foot = 1; this.next = 0.4; this.sway = 0; this.swing = 0; this.gone = 0; }
+  constructor(land, world) { this.land = land; this.world = world; this.p = [3.6, -22.4]; this.z = land.floor(3.6, -22.4); this.v = [0, 0]; this.yaw = 0.199; this.pitch = 0.128; this.far = 0; this.foot = 1; this.next = 0.4; this.sway = 0; this.swing = 0; this.gone = 0; this.marks = true; }
   put(x, y) { this.p = [x, y]; this.z = this.land.floor(x, y); this.v = [0, 0]; this.next = this.gone + 0.4; }
   // ahead and aside: -1..1 as the person asks; yaw 0 looks north (+y), 90 degrees looks east (+x)
   tick(dt, ahead, aside, run) {
@@ -69,7 +117,7 @@ export class Walker {
     if (this.gone > this.next) {                             // every step leaves a print, but not on boards or bare ice
       this.next = this.gone + (run ? 1.05 : 0.74); this.foot = -this.foot;
       const [px, py] = this.p;
-      if (w && this.dir !== undefined && !this.land.boards(px, py) && this.land.snow(px, py) > 0.03 && px > -37 && px < 39 && py > -27 && py < 35 && w.steps.length < 6000) w.step(px, py, this.dir, this.foot);
+      if (w && this.marks && this.dir !== undefined && !this.land.boards(px, py) && this.land.snow(px, py) > 0.03 && px > -37 && px < 39 && py > -27 && py < 35 && w.steps.length < 6000) w.step(px, py, this.dir, this.foot);
     }
   }
   eye(calm) { return [this.p[0], this.p[1], this.z + EYE + (calm ? 0 : Math.abs(Math.sin(this.sway)) * this.swing * 0.05 - this.swing * 0.02)]; }
@@ -136,9 +184,4 @@ export function crows(t, out) {                              // out: 0 here, 1 f
     const beat = smooth(0.1, 0.5, Math.sin(t * 0.55 + o * 3)), wing = 0.10 + beat * Math.sin(t * 10.5 + o * 7) * 0.55;
     return { kind: 'crow', m: new Float32Array([c * 1.25, s * 1.25, 0, 0, -s * cb * 1.25, c * cb * 1.25, sb * 1.25, 0, s * sb * 1.25, -c * sb * 1.25, cb * 1.25, 0, x + Math.cos(a) * R, y + Math.sin(a) * R, z + Math.sin(t * 0.33 + o) * 0.7 + out * 16, 1]), pose: [0, wing, 0, 0] };
   });
-}
-// the small figure that shows where you are when seen from above
-export function figure(w) {
-  const a = -w.yaw, c = Math.cos(a), s = Math.sin(a);
-  return { kind: 'walker', m: new Float32Array([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, w.p[0], w.p[1], w.z, 1]), pose: [2, w.sway, w.swing, 0] };
 }

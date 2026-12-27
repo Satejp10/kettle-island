@@ -1,6 +1,7 @@
 // Puts the unpacked world on the graphics card and draws it: shadow, mirror image, picture, glow, colours.
 import * as S from './glsl.js';
 import { corners } from './load.js';
+import { shape } from './person.js';
 import { clamp, cross, invert, look, mix, mul, norm, ortho, planes, seesBall, seesBox, smooth } from './maths.js';
 
 // Light, haze and colour of the three looks, the same numbers as in the Blender file.
@@ -104,6 +105,7 @@ export class World {
     p.aurora = this.program(S.quadV, S.auroraF(P)); p.cloud = this.program(S.quadV, S.cloudF(P)); p.crack = this.program(S.quadV, S.crackF(P));
     p.slope = this.program(S.quadV, S.slopeF); p.slopeFine = this.program(S.quadV, S.slopeF, '#define PRESS\n'); p.press = this.program(S.pressV, S.pressF);
     p.depth = this.program(S.depthV('solid'), S.depthF); p.depthPlant = this.program(S.depthV('plant'), S.depthF);
+    p.person = this.program(S.personV(), S.personF); p.depthPerson = this.program(S.personV('depth'), S.depthF);
     p.sky = this.program(S.skyV, S.skyF); p.smoke = this.program(S.smokeV, S.smokeF); p.veil = this.program(S.veilV, S.veilF); p.flake = this.program(S.flakeV, S.flakeF); p.spark = this.program(S.sparkV, S.sparkF);
     p.bright = this.program(S.quadV, S.brightF); p.down = this.program(S.quadV, S.downF); p.up = this.program(S.quadV, S.upF); p.final = this.program(S.quadV, S.finalF);
   }
@@ -222,6 +224,8 @@ export class World {
     n = c.b0.length; const bi = c.bi, bp = four(Uint16Array, n, c.b0, c.b1, c.b2, c.b3), bn = four(Uint8Array, n, c.bn0, c.bn1, c.bn2, c.bn3); this.beasts = {};
     for (const k in h.beasts) { const e = h.beasts[k], m = this.mesh([[0, bp.slice(e.v * 4, (e.v + e.nv) * 4), 4, US, true], [1, bn.slice(e.v * 4, (e.v + e.nv) * 4), 4, UB, false]], corners(bi, e.i, e.ni, Uint16Array)); m.box = e.box; this.beasts[k] = m; }
     this.creatures = [];                                     // filled anew before every picture: { kind, m, pose }
+    const q = shape(), F = g.FLOAT; this.body = this.mesh([[0, q.p, 3, F, false], [1, q.n, 3, F, false], [2, q.c, 4, UB, true], [3, q.b, 4, UB, false]], q.i);
+    this.person = null;                                      // the figure: { bones, at, light, show }
   }
   plants() {
     const g = this.gl, { head: h, c } = this.data, n = c.p0.length, P = new Uint16Array(n * 4), N = new Uint8Array(n * 4);
@@ -363,12 +367,30 @@ export class World {
     g.disable(g.POLYGON_OFFSET_FILL);
   }
 
+  // The figure's shadow moves with it, so it has a small shadow picture of its own.
+  castOwn() {
+    const g = this.gl, d = this.head.sun[this.sunLook], q = this.person, n = this.level.soft ? 640 : 384;
+    if (!this.ownSh || this.ownSh.n !== n) {
+      if (this.ownSh) { g.deleteTexture(this.ownSh.t.t); g.deleteFramebuffer(this.ownSh.f); }
+      const t = this.tex(g.TEXTURE_2D_ARRAY, { TEXTURE_MAG_FILTER: g.LINEAR, TEXTURE_MIN_FILTER: g.LINEAR, TEXTURE_WRAP_S: g.CLAMP_TO_EDGE, TEXTURE_WRAP_T: g.CLAMP_TO_EDGE, TEXTURE_COMPARE_MODE: g.COMPARE_REF_TO_TEXTURE, TEXTURE_COMPARE_FUNC: g.LEQUAL }), f = g.createFramebuffer();
+      g.texStorage3D(g.TEXTURE_2D_ARRAY, 1, g.DEPTH_COMPONENT24, n, n, 1); g.bindFramebuffer(g.FRAMEBUFFER, f); g.framebufferTextureLayer(g.FRAMEBUFFER, g.DEPTH_ATTACHMENT, t.t, 0, 0); g.drawBuffers([g.NONE]); g.readBuffer(g.NONE); this.ownSh = { t, f, n };
+    }
+    this.common.uShO = this.ownSh.t; this.common.uShOM = new Float32Array(16); this.common.uMe = [0, 0, -99, 0]; this.common.uLant = [0, 0, -99, 0]; if (!q || q.show <= 0) return;
+    this.common.uMe = [...q.at, q.show]; this.common.uLant = [...q.light, q.shine];
+    if (this.sunLook === 2 || this.sunFade <= 0) return;
+    const at = [q.at[0], q.at[1], q.at[2] + 0.95], V = look(at.map((v, i) => v + d[i] * 4), d.map((v) => -v)), VP = mul(ortho(-1.35, 1.35, -1.35, 1.35, 1, 46), V);
+    this.common.uShOM = mul(new Float32Array([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1]), VP);
+    g.bindFramebuffer(g.FRAMEBUFFER, this.ownSh.f); g.viewport(0, 0, n, n); g.enable(g.DEPTH_TEST); g.depthFunc(g.LEQUAL); g.depthMask(true); g.clear(g.DEPTH_BUFFER_BIT); g.enable(g.POLYGON_OFFSET_FILL); g.polygonOffset(1.5, 3);
+    this.use(this.p.depthPerson, { uVP: VP, uB: q.bones }); g.bindVertexArray(this.body.v); g.drawElements(g.TRIANGLES, this.body.n, this.body.type, 0); g.disable(g.POLYGON_OFFSET_FILL);
+  }
+
   // cam: { eye, dir, up, fov (up and down, radians) }
   draw(time, cam) {
     const g = this.gl, com = this.common, h = this.head, w = this.w, L = this.level, H = this.height; this.time = time; this.tris = 0;
     if (g.isContextLost()) return;
     const mixed = (f) => { const a = LOOKS.map(f); return Array.isArray(a[0]) ? a[0].map((_, i) => a[0][i] * w[0] + a[1][i] * w[1] + a[2][i] * w[2]) : a[0] * w[0] + a[1] * w[1] + a[2] * w[2]; };
     if (this.shadow.look !== this.sunLook) this.castShadows();
+    this.castOwn(); com.uHole = [0, 0, 0, 0];
     const hz = mixed((l) => l.eye.map((v, i) => mix(v, l.high[i], H))), wind = mixed((l) => l.wind);
     Object.assign(com, { uTime: time, uHaze: [...hz, mix(30, 14, H)], uHazeC: mixed((l) => l.haze), uSunD: h.sun[this.sunLook], uSunC: h.sunc[this.sunLook].map((v) => (this.sunLook === 2 ? 0 : v * this.sunFade)), uW: w, uLamp: [mixed((l) => l.lamp), mixed((l) => l.lamp)], uGlow: mixed((l) => l.glow), uWind: wind, uPush: this.push, uNear: H > 0.5 ? 0 : 0.9 });
     com.uCube = new Float32Array(18); for (let k = 0; k < 6; k++) for (let i = 0; i < 3; i++) com.uCube[k * 3 + i] = h.cube[k][0][i] * w[0] + h.cube[k][1][i] * w[1] + h.cube[k][2][i] * w[2];
@@ -385,7 +407,7 @@ export class World {
       g.bindFramebuffer(g.FRAMEBUFFER, this.mir.f); g.viewport(0, 0, this.mir.w, this.mir.h); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT); com.uEye = meye; com.uClip = 0.02; g.frontFace(g.CW); this.scene(MVP, meye, L.mtree * mix(1, 1.6, H), 'mirror'); g.frontFace(g.CCW);
       g.bindTexture(g.TEXTURE_2D, this.mir.tex.t); g.generateMipmap(g.TEXTURE_2D);
     }
-    const to = this.many || this.pic; g.bindFramebuffer(g.FRAMEBUFFER, to.f); g.viewport(0, 0, this.W, this.H); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT); com.uEye = eye; com.uClip = -50; this.scene(VP, eye, L.tree * mix(1, 1.4, H), 'picture', cam);
+    const to = this.many || this.pic; g.bindFramebuffer(g.FRAMEBUFFER, to.f); g.viewport(0, 0, this.W, this.H); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT); com.uEye = eye; com.uClip = -50; if (this.person?.show > 0) com.uHole = this.opening(VP, cam); this.scene(VP, eye, L.tree * mix(1, 1.4, H), 'picture', cam);
     if (this.many) { g.bindFramebuffer(g.READ_FRAMEBUFFER, this.many.f); g.bindFramebuffer(g.DRAW_FRAMEBUFFER, this.pic.f); g.blitFramebuffer(0, 0, this.W, this.H, 0, 0, this.W, this.H, g.COLOR_BUFFER_BIT, g.NEAREST); }
     // glow round bright things, then the colours of the finished pictures
     g.disable(g.DEPTH_TEST); g.disable(g.BLEND); const G = this.glow, n = G.length;
@@ -395,11 +417,18 @@ export class World {
     this.quad(this.p.final, null, { uIn: this.pic.tex, uBloom: last.tex, uAdd: 0.35, uGain: 2 ** mixed((l) => mix(l.gain[1], l.gain[0], H)) });
   }
 
+  // things in front of the figure give way in a round opening about it
+  opening(VP, cam) {
+    const q = this.person, p = [q.at[0], q.at[1], q.at[2] + 0.95], w = VP[3] * p[0] + VP[7] * p[1] + VP[11] * p[2] + VP[15]; if (w < 3) return [0, 0, 0, 0];
+    const x = (VP[0] * p[0] + VP[4] * p[1] + VP[8] * p[2] + VP[12]) / w, y = (VP[1] * p[0] + VP[5] * p[1] + VP[9] * p[2] + VP[13]) / w;
+    return [(x * 0.5 + 0.5) * this.W, (y * 0.5 + 0.5) * this.H, (q.open ?? 1) * 2.1 / w * this.H * 0.5 / Math.tan(cam.fov / 2), w];
+  }
   scene(VP, eye, k, pass, cam) {
     const g = this.gl, com = this.common, P = planes(VP), main = pass === 'picture', L = this.level, w = this.w, H = this.height; com.uVP = VP;
     this.use(this.lit.solid, { uLo: this.solid.lo, uEx: this.solid.ex }); this.pieces(this.solid, P, eye, main ? 34 * L.tree + 6 : 10, this.zoom);
     this.forest(this.lit.plant, P, eye, k, {}, pass);
     if (this.creatures.length) { this.use(this.lit.beast); for (const c of this.creatures) { const m = this.beasts[c.kind]; this.put('uBox', m.box); this.put('uM', c.m); this.put('uPose', c.pose); g.bindVertexArray(m.v); g.drawElements(g.TRIANGLES, m.n, m.type, 0); } }
+    if (this.person?.show > 0) { this.use(this.p.person, { uB: this.person.bones }); g.bindVertexArray(this.body.v); g.drawElements(g.TRIANGLES, this.body.n, this.body.type, 0); }
     const gr = this.ground[main ? L.ground : 1]; this.use(this.lit.ground, { uLo: gr.lo, uEx: gr.ex }); this.pieces(gr, P, eye);
     this.use(this.lit.far, { uLo: this.far.lo, uEx: this.far.ex }); this.pieces(this.far, P, eye);
     if (main) { this.use(this.lit.ice, { uLo: this.ice.lo, uEx: this.ice.ex, uMirror: this.mir.tex, uSize: [this.W, this.H], uShine: LOOKS.reduce((a, l, i) => a + l.shine * w[i], 0) }); g.bindVertexArray(this.ice.v); g.drawElements(g.TRIANGLES, 6, this.ice.type, 0); }
