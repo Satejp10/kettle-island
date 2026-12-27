@@ -23,6 +23,7 @@ function firstLevel() {
 let world, land, walker, wolf, data, level = firstLevel(), lost = false, shown = false;
 let look = 0, turning = 1, begin = [1, 0, 0], sun = 0, sunFade = 1;   // the look chosen, how far the change has come, and what it came from
 let above = false, lift = 0;                                 // seen from above? and how far up the camera is
+let tilted = true, blur = 1;                                 // tilt-shift wanted from above? and how far the change to it has come
 let settled = 0, moved = 0, looked = 0;                      // the opening picture widens once somebody moves
 const orbit = { yaw: 0, pitch: 40, far: 75.5, at: [1.4, 4.5, 2], vy: 0, vp: 0 }, keys = new Set(), stick = { id: -1, x: 0, y: 0, dx: 0, dy: 0 }, spin = { yaw: 0, pitch: 0 };
 
@@ -38,7 +39,7 @@ function camera() {
   if (lift <= 0) return { eye: e, dir: aim(walker.yaw + spin.yaw, clamp(walker.pitch + spin.pitch, -1.45, 1.45)), fov: f };
   const o = orbitEye(), t = lift * lift * lift * (lift * (lift * 6 - 15) + 10), out = t ** 1.35, up = 1 - (1 - t) ** 1.35;
   let turn = orbit.yaw * RAD - walker.yaw; turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-  return { eye: [mix(e[0], o[0], out), mix(e[1], o[1], out), mix(e[2], o[2], up)], dir: aim(walker.yaw + turn * t, mix(walker.pitch, -orbit.pitch * RAD, t)), fov: mix(f, highFov(a), t) };
+  return { eye: [mix(e[0], o[0], out), mix(e[1], o[1], out), mix(e[2], o[2], up)], dir: aim(walker.yaw + turn * t, mix(walker.pitch, -orbit.pitch * RAD, t)), fov: mix(f, highFov(a), t), sharp: orbit.at };
 }
 
 // ------------------------------------------------------------------ the weather dial and the way up
@@ -57,6 +58,15 @@ function setAbove(up) {
   hint(up ? 'above' : ''); wake();
 }
 $('up').addEventListener('click', () => { setAbove(!above); $('up').blur(); });
+// tilt-shift from above: on, unless it was switched off here before
+const KEEP = 'kettle-island tilt-shift';
+function setTilt(on, first) {
+  tilted = on; if (first || still.matches) blur = +on;
+  $('tilt').setAttribute('aria-pressed', on); $('tiltlabel').textContent = on ? 'Tilt-shift on' : 'Tilt-shift off';
+  if (!first) { try { localStorage.setItem(KEEP, on ? 'on' : 'off'); } catch { /* it just isn't remembered */ } wake(); }
+}
+$('tilt').addEventListener('click', () => { setTilt(!tilted); $('tilt').blur(); });
+let kept; try { kept = localStorage.getItem(KEEP); } catch { /* private windows may refuse */ } setTilt(kept !== 'off', true);
 let quiet; function wake() { body.classList.remove('quiet'); clearTimeout(quiet); quiet = setTimeout(() => body.classList.add('quiet'), 7000); }
 
 // ------------------------------------------------------------------ the few words at the start
@@ -72,7 +82,7 @@ function hint(which) {
 addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (/^(Key[WASDH]|Arrow|Shift|Digit[123]$|Space)/.test(e.code) && !/^(BUTTON|A)$/.test(e.target.tagName)) e.preventDefault();
-  if (!e.repeat && shown) { if (e.code === 'KeyH') setAbove(!above); const n = '123'.indexOf(e.key); if (n >= 0 && e.key) setLook(n); }
+  if (!e.repeat && shown) { if (e.code === 'KeyH') setAbove(!above); if (e.code === 'KeyT' && above) setTilt(!tilted); const n = '123'.indexOf(e.key); if (n >= 0 && e.key) setLook(n); }
   keys.add(e.code);
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -146,6 +156,7 @@ function tick(dt) {
   world.sunLook = sun; world.sunFade = smooth(0, 1, sunFade);
   // up and down
   lift = clamp(lift + (above ? 1 : -1) * dt / 2.4, 0, 1); world.height = smooth(0.25, 0.9, lift);
+  blur = clamp(blur + (tilted ? 1 : -1) * dt / 0.6, 0, 1); world.tilt = smooth(0, 1, blur);
   if (above) {
     const y = held('ArrowRight', 'KeyD') - held('ArrowLeft', 'KeyA'), p = held('ArrowUp', 'KeyW') - held('ArrowDown', 'KeyS'); if (y || p) { orbit.vy = -y * 34 * dt; orbit.vp = p * 24 * dt; }
     if (!hands.size) { const k = Math.exp(-dt * 4.5); orbit.yaw = clamp(orbit.yaw + orbit.vy, -75, 75); orbit.pitch = clamp(orbit.pitch + orbit.vp, 18, 78); orbit.vy *= k; orbit.vp *= k; }
@@ -187,4 +198,4 @@ canvas.addEventListener('webglcontextrestored', async () => {
 });
 start().catch(sorry);
 // for looking around while building; nothing on the page depends on it
-if (ask.has('debug')) window.island = { get world() { return world; }, get walker() { return walker; }, get wolf() { return wolf; }, orbit, setLook, setAbove, get state() { return { look, turning, lift, level, settled, shown, scale: world?.scale }; } };
+if (ask.has('debug')) window.island = { get world() { return world; }, get walker() { return walker; }, get wolf() { return wolf; }, orbit, setLook, setAbove, setTilt, get state() { return { look, turning, lift, tilted, blur, level, settled, shown, scale: world?.scale }; } };

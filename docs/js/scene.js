@@ -395,10 +395,10 @@ export class World {
     for (let i = 1; i < n; i++) this.quad(this.p.down, G[i][0], { uIn: G[i - 1][0].tex, uTexel: [1 / G[i - 1][0].w, 1 / G[i - 1][0].h] });
     let last = G[n - 1][0]; for (let i = n - 2; i >= 0; i--) { this.quad(this.p.up, G[i][1], { uIn: last.tex, uAdd: G[i][0].tex, uTexel: [0.5 / last.w, 0.5 / last.h] }); last = G[i][1]; }
     // tilt-shift: an upright sheet through cam.sharp, square to the way the camera looks, stays sharp
-    const T = this.tilt * H * H, band = [0, 0, 0, 0], most = 0.016 * this.H;
+    const T = this.tilt * H * H, band = [0, 0, 0, 0], side = Math.min(this.H, this.W * 0.9), most = 0.016 * side;
     if (T > 0.002 && cam.sharp) {
       const d = norm(cam.dir), l = Math.hypot(d[0], d[1]) || 1e-3, far = Math.hypot(...eye.map((v, i) => v - cam.sharp[i])) || 1, h = this.half;
-      band[0] = ((eye[0] - cam.sharp[0]) * d[0] + (eye[1] - cam.sharp[1]) * d[1]) / l / far; band[1] = l / far; band[2] = -d[2] * Math.tan(cam.fov / 2) / far; band[3] = T * 0.105 * this.H;
+      band[0] = ((eye[0] - cam.sharp[0]) * d[0] + (eye[1] - cam.sharp[1]) * d[1]) / l / far; band[1] = l / far; band[2] = -d[2] * Math.tan(cam.fov / 2) / far; band[3] = T * 0.105 * side;
       this.quad(this.p.half, h, { uIn: this.pic.tex, uBand: band, uMost: most }); g.bindTexture(g.TEXTURE_2D, h.tex.t); g.generateMipmap(g.TEXTURE_2D);
       this.quad(this.p.soft, this.blurred, { uIn: h.tex, uTexel: [0.5 / h.w, 0.5 / h.h], uMost: most });
     }
