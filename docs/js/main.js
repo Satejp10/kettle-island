@@ -1,0 +1,190 @@
+// The page itself: fetching, moving about, the view from above, the weather dial.
+import { World, LOOKS } from './scene.js';
+import { Land, Walker, Wolf, crows, figure } from './walk.js';
+import { fetchWorld } from './load.js';
+import { clamp, mix, smooth } from './maths.js';
+
+const $ = (id) => document.getElementById(id), canvas = $('view'), body = document.body, RAD = Math.PI / 180;
+const ask = new URLSearchParams(location.search), touchy = matchMedia('(pointer: coarse)').matches, still = matchMedia('(prefers-reduced-motion: reduce)');
+const WORLD = 11302851;                                             // bytes in world.png, filled in when the page is packed
+
+// ------------------------------------------------------------------ how rich the picture may be on this machine
+const LADDER = ['basic', 'low', 'medium', 'high'];
+function firstLevel() {
+  if (LADDER.includes(ask.get('quality'))) return ask.get('quality');
+  let name = '';
+  try { const g = document.createElement('canvas').getContext('webgl2'), e = g.getExtension('WEBGL_debug_renderer_info'); name = String(g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER)); g.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* the default will do */ }
+  if (/swiftshader|llvmpipe|software|basic render/i.test(name)) return 'basic';
+  if (touchy && !/apple m\d|rtx|radeon rx/i.test(name)) return /adreno.*(7[3-9]\d|8\d\d)|apple gpu|immortalis|xclipse 9/i.test(name) ? 'medium' : 'low';
+  return /rtx|gtx 1[06]|radeon rx|rx \d{3,4}|arc.*a\d|apple m\d|quadro/i.test(name) ? 'high' : 'medium';
+}
+
+// ------------------------------------------------------------------ state
+let world, land, walker, wolf, data, level = firstLevel(), lost = false, shown = false;
+let look = 0, turning = 1, begin = [1, 0, 0], sun = 0, sunFade = 1;   // the look chosen, how far the change has come, and what it came from
+let above = false, lift = 0;                                 // seen from above? and how far up the camera is
+let settled = 0, moved = 0, looked = 0;                      // the opening picture widens once somebody moves
+const orbit = { yaw: 0, pitch: 40, far: 75.5, at: [1.4, 4.5, 2], vy: 0, vp: 0 }, keys = new Set(), stick = { id: -1, x: 0, y: 0, dx: 0, dy: 0 }, spin = { yaw: 0, pitch: 0 };
+
+// ------------------------------------------------------------------ cameras
+const widthTo = (h, a) => 2 * Math.atan(Math.tan(h * RAD / 2) / a);                        // height angle that gives this width angle
+const coverFov = (a) => (a >= 16 / 9 ? widthTo(74, a) : 45.9 * RAD);                       // exactly the still picture, cropped as it is
+const walkFov = (a) => clamp(widthTo(86, a), 50 * RAD, 68 * RAD);
+const highFov = (a) => clamp(Math.max(21.6 * RAD, widthTo(27, a)), 0, 58 * RAD);
+const aim = (yaw, pitch) => [Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)];
+function orbitEye() { const d = aim(orbit.yaw * RAD, -orbit.pitch * RAD); return orbit.at.map((v, i) => v - d[i] * orbit.far); }
+function camera() {
+  const a = world.aspect || 1.6, e = walker.eye(still.matches || lift > 0), f = mix(coverFov(a), walkFov(a), smooth(0, 1, settled));
+  if (lift <= 0) return { eye: e, dir: aim(walker.yaw + spin.yaw, clamp(walker.pitch + spin.pitch, -1.45, 1.45)), fov: f };
+  const o = orbitEye(), t = lift * lift * lift * (lift * (lift * 6 - 15) + 10), out = t ** 1.35, up = 1 - (1 - t) ** 1.35;
+  let turn = orbit.yaw * RAD - walker.yaw; turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+  return { eye: [mix(e[0], o[0], out), mix(e[1], o[1], out), mix(e[2], o[2], up)], dir: aim(walker.yaw + turn * t, mix(walker.pitch, -orbit.pitch * RAD, t)), fov: mix(f, highFov(a), t) };
+}
+
+// ------------------------------------------------------------------ the weather dial and the way up
+const dial = [...document.querySelectorAll('#dial button')], angle = [-58, 0, 58];
+function setLook(i, at_once) {
+  if (i === look && !at_once) return;
+  begin = world ? [...world.w] : begin; look = i; turning = at_once ? 1 : 0; if (at_once) { sun = i; sunFade = 1; }
+  dial.forEach((b, k) => b.setAttribute('aria-pressed', k === i)); $('needle').style.transform = `rotate(${angle[i]}deg)`; $('weather').textContent = LOOKS[i].name;
+  wake();
+}
+dial.forEach((b, i) => b.addEventListener('click', () => { setLook(i); b.blur(); }));
+function setAbove(up) {
+  if (!world || up === above) return;
+  above = up; body.classList.toggle('above', up); $('up').setAttribute('aria-pressed', up); $('uplabel').textContent = up ? 'Back to the ground' : 'From above'; if (up) { document.exitPointerLock?.(); orbit.vy = orbit.vp = 0; }
+  if (still.matches) { lift = up ? 1 : 0; }
+  hint(up ? 'above' : ''); wake();
+}
+$('up').addEventListener('click', () => { setAbove(!above); $('up').blur(); });
+let quiet; function wake() { body.classList.remove('quiet'); clearTimeout(quiet); quiet = setTimeout(() => body.classList.add('quiet'), 7000); }
+
+// ------------------------------------------------------------------ the few words at the start
+const say = { walk: touchy ? ['Left thumb walks, right thumb looks around'] : ['Walk with W A S D or the arrow keys, Shift to run', 'Drag to look around, or click once to look with the mouse'], above: touchy ? ['Drag to turn, pinch to come closer', 'Tap a place to stand there'] : ['Drag to turn, scroll to come closer', 'Click a place to stand there'] };
+let hinting = '', saidAbove = false;
+function hint(which) {
+  if (which === 'above' && saidAbove) which = '';
+  if (which === 'above') { saidAbove = true; setTimeout(() => hinting === 'above' && hint(''), 9000); }
+  hinting = which; const h = $('hint'); h.classList.toggle('on', !!which); if (which) h.replaceChildren(...say[which].map((t) => Object.assign(document.createElement('p'), { textContent: t })));
+}
+
+// ------------------------------------------------------------------ hands
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (/^(Key[WASDH]|Arrow|Shift|Digit[123]$|Space)/.test(e.code) && !/^(BUTTON|A)$/.test(e.target.tagName)) e.preventDefault();
+  if (!e.repeat && shown) { if (e.code === 'KeyH') setAbove(!above); const n = '123'.indexOf(e.key); if (n >= 0 && e.key) setLook(n); }
+  keys.add(e.code);
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+const held = (...k) => (k.some((c) => keys.has(c)) ? 1 : 0), hands = new Map(); let pinch = 0;
+function gaze(dx, dy, k) { walker.yaw += dx * k; walker.pitch = clamp(walker.pitch - dy * k, -1.35, 1.35); looked += Math.hypot(dx, dy) * k; }
+function swing(dx, dy) { orbit.vy = -dx * 0.16; orbit.vp = dy * 0.13; orbit.yaw = clamp(orbit.yaw + orbit.vy, -75, 75); orbit.pitch = clamp(orbit.pitch + orbit.vp, 18, 78); }
+const closer = (k) => { orbit.far = clamp(orbit.far * k, 26, 105); };
+canvas.addEventListener('pointerdown', (e) => {
+  if (!shown) return;
+  window.focus(); canvas.focus({ preventScroll: true }); wake();
+  if (e.button > 0) return;
+  hands.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), far: 0 }); try { canvas.setPointerCapture(e.pointerId); } catch { /* already gone */ }
+  if (e.pointerType !== 'mouse' && !above && stick.id < 0 && e.clientX < innerWidth * 0.5) { Object.assign(stick, { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 }); $('stick').style.transform = `translate(${e.clientX}px, ${e.clientY}px)`; $('knob').style.transform = ''; $('stick').classList.add('on'); }
+  if (hands.size === 2) { const [a, b] = [...hands.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+  body.classList.add('held');
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (document.pointerLockElement === canvas) { if (!above) gaze(clamp(e.movementX, -160, 160), clamp(e.movementY, -160, 160), 0.0021); return; }
+  if (e.pointerType === 'mouse') wake();
+  const h = hands.get(e.pointerId); if (!h) return;
+  const dx = e.clientX - h.x, dy = e.clientY - h.y; h.x = e.clientX; h.y = e.clientY; h.far += Math.hypot(dx, dy);
+  if (e.pointerId === stick.id) {
+    const x = h.x - stick.x, y = h.y - stick.y, l = Math.hypot(x, y), R = 46, k = l > R ? R / l : 1; stick.dx = x * k / R; stick.dy = y * k / R; $('knob').style.transform = `translate(${x * k}px, ${y * k}px)`;
+  } else if (above) {
+    if (hands.size > 1) { const [a, b] = [...hands.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch > 0) closer(pinch / Math.max(d, 1)); pinch = d; }
+    swing(dx / Math.min(hands.size, 2), dy / Math.min(hands.size, 2));
+  } else { const m = e.pointerType === 'mouse', k = (m ? 1.5 : 2.6) / Math.max(500, Math.min(innerWidth, innerHeight * 1.6)); gaze(m ? -dx : dx, m ? -dy : dy, k); }   // the mouse pulls the picture along, a thumb steers
+});
+function letGo(e) {
+  const h = hands.get(e.pointerId); hands.delete(e.pointerId); if (!hands.size) body.classList.remove('held');
+  if (e.pointerId === stick.id) { stick.id = -1; stick.dx = stick.dy = 0; $('stick').classList.remove('on'); return; }
+  if (!h || e.type !== 'pointerup' || h.far > 8 || performance.now() - h.t > 350) return;
+  if (above) { const p = lift === 1 && under(e.clientX, e.clientY); if (p) { walker.put(...p); setAbove(false); } return; }
+  if (e.pointerType === 'mouse' && canvas.requestPointerLock && document.pointerLockElement !== canvas) { try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* dragging still works */ } }
+}
+for (const k of ['pointerup', 'pointercancel']) canvas.addEventListener(k, letGo);
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('wheel', (e) => { if (above) { e.preventDefault(); closer(Math.exp(clamp(e.deltaY, -120, 120) * 0.0012)); } }, { passive: false });
+document.addEventListener('pointerlockchange', () => body.classList.toggle('locked', document.pointerLockElement === canvas));
+// the place on the ground under a click, seen from above
+function under(px, py) {
+  const c = camera(), a = world.aspect, t = Math.tan(c.fov / 2), x = (px / innerWidth * 2 - 1) * t * a, y = (1 - py / innerHeight * 2) * t, d = c.dir, l = Math.hypot(d[0], d[1]) || 1, r = [d[1] / l, -d[0] / l, 0], u = [r[1] * d[2], -r[0] * d[2], r[0] * d[1] - r[1] * d[0]];
+  const v = [0, 1, 2].map((i) => d[i] + r[i] * x + u[i] * y), n = Math.hypot(...v); return land.meet(c.eye, v.map((q) => q / n));
+}
+
+// ------------------------------------------------------------------ one picture after another
+const times = []; let spent = 0, last = 0, slow = 0, clock = 0, fast = 0, tried = 0;
+function keepPace(ms) {                                      // a slower machine gets a slightly smaller, then a simpler picture
+  if (ask.get('quality') || document.hidden) return;
+  times.push(ms); spent += ms; if (times.length < 50 && spent < 1500) return;
+  const t = times.sort((a, b) => a - b)[times.length >> 1], at = LADDER.indexOf(level); times.length = spent = 0;
+  const resize = (s) => { world.scale = s; world.resize(innerWidth, innerHeight); };
+  if (t > 24) {
+    fast = 0; if (t < 45 && ++slow < 2) return;
+    slow = 0; tried++;
+    if (at > 0 && (t > 60 || world.scale <= 0.72)) { level = LADDER[at - 1]; world.scale = Math.max(world.scale, 0.85); world.setLevel(level); } else if (world.scale > 0.6) resize(Math.max(0.6, world.scale * (t > 40 ? 0.76 : 0.86)));
+  } else { slow = 0; if (t < 17.5 && world.scale < 1 && tried < 4 && ++fast > 8) { fast = 0; resize(Math.min(1, world.scale * 1.12)); } }
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (lost || !world) return;
+  const ms = now - last, dt = clamp(ms / 1000, 0, 0.1); last = now; clock += dt; if (ms < 400) keepPace(ms);
+  tick(dt); world.draw(clock, camera());
+}
+function tick(dt) {
+  // the change of weather: the old sun goes, the new one comes
+  const pace = dt / (still.matches ? 0.8 : 2.8); turning = Math.min(1, turning + pace);
+  const t = smooth(0, 1, turning); world.w = begin.map((v, i) => mix(v, +(i === look), t));
+  if (sun !== look) { sunFade -= pace * 2.2; if (sunFade <= 0) { sunFade = 0; sun = look; } } else sunFade = Math.min(1, sunFade + pace * 2.2);
+  world.sunLook = sun; world.sunFade = smooth(0, 1, sunFade);
+  // up and down
+  lift = clamp(lift + (above ? 1 : -1) * dt / 2.4, 0, 1); world.height = smooth(0.25, 0.9, lift);
+  if (above) {
+    const y = held('ArrowRight', 'KeyD') - held('ArrowLeft', 'KeyA'), p = held('ArrowUp', 'KeyW') - held('ArrowDown', 'KeyS'); if (y || p) { orbit.vy = -y * 34 * dt; orbit.vp = p * 24 * dt; }
+    if (!hands.size) { const k = Math.exp(-dt * 4.5); orbit.yaw = clamp(orbit.yaw + orbit.vy, -75, 75); orbit.pitch = clamp(orbit.pitch + orbit.vp, 18, 78); orbit.vy *= k; orbit.vp *= k; }
+    if (held('Equal', 'NumpadAdd')) closer(1 - dt); if (held('Minus', 'NumpadSubtract')) closer(1 + dt);
+  }
+  // walking
+  const can = shown && lift === 0 && !above, run = held('ShiftLeft', 'ShiftRight') || Math.hypot(stick.dx, stick.dy) > 0.93;
+  if (can) { const r = held('ArrowRight') - held('ArrowLeft'); if (r) gaze(r * dt * 1.7, 0, 1); }
+  walker.tick(dt, can ? held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown') - stick.dy : 0, can ? held('KeyD') - held('KeyA') + stick.dx : 0, run);
+  if (shown && (walker.gone > 0.15 || looked > 0.05)) settled = Math.min(1, settled + dt / 2.5);
+  if (hinting === 'walk' && ((walker.gone > 3 && looked > 0.25) || walker.gone > 14 || above)) { hint(''); $('title').classList.remove('on'); }
+  world.push = [walker.p[0], walker.p[1], walker.z, 0];
+  // the others out here
+  const away = 1 - world.w[1], list = [wolf.tick(dt, walker.p, world), ...crows(clock, away)]; if (lift > 0.35) list.push(figure(walker)); world.creatures = list;
+}
+
+// ------------------------------------------------------------------ getting here
+const breathe = (ms = 0) => new Promise((r) => (ms ? setTimeout(r, ms) : requestAnimationFrame(() => setTimeout(r))));
+const MB = (n) => (n / 1048576).toFixed(1);
+function progress(got, all) { $('line').style.transform = `scaleX(${clamp(got / all, 0, 1)})`; $('loading').textContent = got < all ? `Fetching the island, ${MB(got)} of ${MB(all)} MB` : 'Lighting the lamps'; }
+function sorry(e) {
+  console.error(e); body.classList.add('failed');
+  $('loading').textContent = /webgl|wide colours/i.test(e.message) ? 'This browser can’t draw the island, so here is a picture of it. A current Chrome, Edge, Firefox or Safari can.' : 'The island didn’t arrive. Check the connection and load the page again.';
+}
+async function start() {
+  progress(0, WORLD || 1);
+  const test = document.createElement('canvas').getContext('webgl2'); if (!test) throw new Error('no WebGL 2'); test.getExtension('WEBGL_lose_context')?.loseContext();
+  data = await fetchWorld(new URL('../world.png', import.meta.url).href, WORLD || 1.2e7, progress); progress(1, 1); await breathe();
+  world = await World.make(canvas, data, level, breathe); land = new Land(data); walker = new Walker(land, world); wolf = new Wolf(land);
+  world.resize(innerWidth, innerHeight); setLook(clamp((+ask.get('look') || 1) - 1, 0, 2) | 0, true);
+  tick(0); world.draw(0, camera()); await breathe(); world.draw(0.016, camera()); await breathe();     // the first pictures take longest, so nobody sees them
+  body.classList.add('ready'); last = performance.now(); requestAnimationFrame(frame); shown = true; hint('walk'); wake(); canvas.focus({ preventScroll: true });
+  if (!document.hasFocus() && !touchy) $('hint').prepend(Object.assign(document.createElement('p'), { textContent: 'Click anywhere to begin' }));
+}
+addEventListener('resize', () => world && !lost && world.resize(innerWidth, innerHeight));
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; });
+canvas.addEventListener('webglcontextrestored', async () => {
+  const old = world; try { level = LADDER[Math.max(0, LADDER.indexOf(level) - 1)]; world = await World.make(canvas, data, level, breathe, old.steps); walker.world = world; world.resize(innerWidth, innerHeight); lost = false; last = performance.now(); } catch (e) { sorry(e); }
+});
+start().catch(sorry);
+// for looking around while building; nothing on the page depends on it
+if (ask.has('debug')) window.island = { get world() { return world; }, get walker() { return walker; }, get wolf() { return wolf; }, orbit, setLook, setAbove, get state() { return { look, turning, lift, level, settled, shown, scale: world?.scale }; } };
