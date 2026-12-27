@@ -1,7 +1,7 @@
 // node tour.mjs name:look:x,y,yaw,pitch ...   stands the walker there and draws, wolf and crows included
 import { createCanvas } from 'gl'; import fs from 'fs'; import { PNG } from 'pngjs';
 import { SITE, SHOTS } from './where.mjs'; const W = +(process.env.W || 960), H = +(process.env.H || 540), LEVEL = process.env.LEVEL || 'medium'; globalThis.devicePixelRatio = 1; globalThis.innerWidth = W; globalThis.innerHeight = H;
-const { World } = await import(SITE + '/js/scene.js'), { fetchWorld } = await import(SITE + '/js/load.js'), { Land, Walker, Wolf, crows, figure } = await import(SITE + '/js/walk.js');
+const { World } = await import(SITE + '/js/scene.js'), { fetchWorld } = await import(SITE + '/js/load.js'), { Land, Walker, Wolf, crows } = await import(SITE + '/js/walk.js');
 const file = fs.readFileSync(SITE + '/world.png'); globalThis.fetch = async () => new Response(file); const data = await fetchWorld('w', file.length, () => {}); const cv = createCanvas(W, H); cv.clientWidth = W; cv.clientHeight = H; const w = await World.make(cv, data, LEVEL); w.resize(W, H, 1); const g = w.gl, land = new Land(data);
 for (const a of process.argv.slice(2)) {
   const [name, look, c] = a.split(':'), [x, y, yaw, pitch, fov] = c.split(',').map(Number), me = new Walker(land, null); const p = land.near(x, y) || [x, y]; me.put(...p); me.yaw = yaw * Math.PI / 180; me.pitch = (pitch || 0) * Math.PI / 180;

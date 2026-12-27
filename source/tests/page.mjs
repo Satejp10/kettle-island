@@ -1,7 +1,7 @@
 // Runs the page's own main.js with a stand-in for the browser: real shaders and real drawing, pretend keys, mouse and fingers.
 import { createCanvas } from 'gl'; import { JSDOM } from 'jsdom'; import fs from 'fs'; import http from 'http'; import path from 'path'; import { PNG } from 'pngjs';
 import { SITE, SHOTS } from './where.mjs'; const W = +(process.env.W || 640), H = +(process.env.H || 360), touch = !!process.env.TOUCH, Q = process.env.Q || 'low', OUT = process.env.OUT || 'page';
-const dom = new JSDOM(fs.readFileSync(SITE + '/index.html', 'utf8'), { url: 'https://example.org/some/folder/?debug&quality=' + Q + (process.env.LOOK ? '&look=' + process.env.LOOK : ''), pretendToBeVisual: false }), win = dom.window, doc = win.document;
+const dom = new JSDOM(fs.readFileSync(SITE + '/index.html', 'utf8'), { url: 'https://example.org/some/folder/?debug&view=eyes&quality=' + Q + (process.env.LOOK ? '&look=' + process.env.LOOK : ''), pretendToBeVisual: false }), win = dom.window, doc = win.document;
 const real = createCanvas(W, H); let glc = null;
 win.HTMLCanvasElement.prototype.getContext = function (k, o) { if (this.id === 'view') { if (!glc) { glc = real.getContext('webgl2', o); } return glc; } return { getExtension: () => null, getParameter: () => 'Pretend GPU', RENDERER: 1 }; };
 const cv = doc.getElementById('view'); Object.defineProperty(cv, 'width', { set(v) { real.width = v; }, get() { return real.width; } }); Object.defineProperty(cv, 'height', { set(v) { real.height = v; }, get() { return real.height; } }); Object.defineProperty(cv, 'clientWidth', { value: W }); Object.defineProperty(cv, 'clientHeight', { value: H });
