@@ -43,6 +43,6 @@ export class Follow {
   cam(yaw, aspect) {
     const p = this.steep * RAD, tall = clamp(aspect, 0.4, 1.6), fov = clamp(2 * Math.atan(Math.tan(11.5 * RAD) / tall), 27 * RAD, 46 * RAD), far = this.far * mix(0.86, 1, smooth(0.5, 1.2, aspect));
     const d = [Math.sin(yaw) * Math.cos(p), Math.cos(yaw) * Math.cos(p), -Math.sin(p)], on = far * 0.055, t = [this.at[0] + Math.sin(yaw) * on, this.at[1] + Math.cos(yaw) * on, this.at[2] + 0.95];
-    return { eye: t.map((v, i) => v - d[i] * far), pitch: -p, fov, far };
+    return { eye: t.map((v, i) => v - d[i] * far), pitch: -p, fov, far, sharp: [this.at[0] - this.lead[0], this.at[1] - this.lead[1], this.at[2] + 0.9] };
   }
 }

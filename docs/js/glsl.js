@@ -414,7 +414,7 @@ void main() {
   // sun or moon on the grain
   vec3 H = normalize(uSunD + v); vec2 q = -H.xy / max(H.z, 0.05) - s; float r2 = 2.0 * (rough * rough + 0.00012);
   col += sun * bare * (0.02 + 0.98 * pow(1.0 - max(dot(v, H), 0.0), 5.0)) * min(exp(-dot(q, q) / r2) / r2 / (10.0 * max(v.z, 0.12)), 12.0);
-  o = vec4(mix(col, uHazeC, haze(vW)), 1.0);
+  o = vec4(mix(col, uHazeC, haze(vW)), gl_FragCoord.w);
 }`;
 
 // ------------------------------------------------------------------ far country
@@ -673,10 +673,32 @@ void main() {
   c += 2.0 * (texture(uIn, vU + uTexel).rgb + texture(uIn, vU - uTexel).rgb + texture(uIn, vU + uTexel * vec2(1.0, -1.0)).rgb + texture(uIn, vU + uTexel * vec2(-1.0, 1.0)).rgb);
   o = vec4(c / 12.0 * 0.62 + texture(uAdd, vU).rgb * 0.38, 1.0);
 }`;
-export const finalF = HEAD + /* glsl */`
-uniform sampler2D uIn, uBloom; uniform sampler3D uTones; uniform float uGain, uAdd, uTime; in vec2 vU; out vec4 o;
+// Tilt-shift, for the view from above: a band across the island is sharp, what lies nearer or farther goes soft, as if a big lens stood close to a small model.
+const TILT = /* glsl */`
+uniform vec4 uBand;                      // metres in front of (-) or behind (+) the sharp place, as a share of how far the camera is from it: x + away * (y + z * height in the picture); w: how strong
+uniform float uMost;                     // the widest blur, in dots
+float soft(float near, vec2 u) { float s = uBand.x + (uBand.y + uBand.z * (u.y * 2.0 - 1.0)) / max(near, 1e-4), n = s < 0.0 ? 0.68 : 0.58; return sign(s) * min(max(abs(s) - 0.085, 0.0) * n * uBand.w, uMost); }`;
+// half as big, with how soft each dot will be in place of how near it is
+export const halfF = HEAD + TILT + /* glsl */`
+uniform sampler2D uIn; uniform vec2 uTexel; in vec2 vU; out vec4 o;
+void main() { vec4 c = texture(uIn, vU); o = vec4(min(c.rgb, vec3(12.0)), soft(c.a, vU)); }`;
+export const softF = (taps) => HEAD + /* glsl */`
+uniform sampler2D uIn; uniform vec2 uTexel; uniform float uMost; in vec2 vU; out vec4 o;
 void main() {
-  vec3 c = (texture(uIn, vU).rgb + texture(uBloom, vU).rgb * uAdd) * uGain;
+  vec4 c = texture(uIn, vU); float mine = abs(c.a), sum = 1.0, over = 0.0, lod = max(log2(uMost / sqrt(float(${taps}))) - 0.8, 0.0); vec3 all = c.rgb;
+  for (int i = 1; i < ${taps}; i++) {
+    float r = sqrt((float(i) + 0.5) / float(${taps})) * uMost, g = float(i) * 2.39996; vec4 q = textureLod(uIn, vU + vec2(cos(g), sin(g)) * r * uTexel, lod);
+    float theirs = abs(q.a); if (q.a > c.a) theirs = min(theirs, mine * 1.4);                 // what lies behind does not spill over what is sharp in front of it
+    float w = smoothstep(r - 1.5, r + 1.5, theirs); all += mix(all / sum, q.rgb, w); sum += 1.0; if (q.a < 0.0) over += w;
+  }
+  o = vec4(all / sum, over / float(${taps}));
+}`;
+export const finalF = HEAD + TILT + /* glsl */`
+uniform sampler2D uIn, uBloom, uSoft; uniform sampler3D uTones; uniform float uGain, uAdd, uTime; in vec2 vU; out vec4 o;
+void main() {
+  vec4 p = texture(uIn, vU);
+  if (uBand.w > 0.0) { vec4 b = texture(uSoft, vU); p.rgb = mix(p.rgb, b.rgb, max(smoothstep(0.4, 2.2, abs(soft(p.a, vU))), min(b.a * 2.5, 1.0))); }
+  vec3 c = (p.rgb + texture(uBloom, vU).rgb * uAdd) * uGain;
   vec3 t = (log2(max(c, vec3(1e-6))) + 10.0) / 15.5;
   o = vec4(texture(uTones, (clamp(t, 0.0, 1.0) * 39.0 + 0.5) / 40.0).rgb, 1.0);
   o.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
