@@ -246,7 +246,7 @@ void main() {
   vec3 spec = around(reflect(-v, n)) * (0.012 + 0.30 * fr * (1.0 - rough)) + sun * pow(max(dot(n, normalize(uSunD + v)), 0.0), 2.0 / (rough * rough * rough + 0.004)) * 0.10 * (1.0 - rough);
   vec3 col = c * E + spec;
   if (vM >= M_GLOW && vM <= M_FIRE) col = glowing(vM, vR);
-  o = vec4(mix(col, uHazeC, haze(vW)), 1.0);
+  o = vec4(mix(col, uHazeC, haze(vW)), gl_FragCoord.w);
 }`;
 
 // ------------------------------------------------------------------ snow on the ground
@@ -305,43 +305,76 @@ void main() {
   vec3 q = floor(vW * 90.0); float sp = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453), hv = fract(sp * 57.3 + dot(v, vec3(7.1, 5.3, 9.7)));
   col += (sun * 1.6 + WARM * lamp.x * uLamp.x * 0.5) * step(0.985, sp) * smoothstep(0.90, 1.0, hv) * smoothstep(9.0, 2.0, d) * (1.0 - bare) * 2.2;
 #endif
-  o = vec4(mix(col, uHazeC, haze(vW)), 1.0);
+  o = vec4(mix(col, uHazeC, haze(vW)), gl_FragCoord.w);
 }`;
 
 // ------------------------------------------------------------------ ice
 export const iceF = COMMON + SHEETS + /* glsl */`
-uniform sampler2D uCrack, uDeep, uMirror;
+#ifdef SOFT
+const int TAPS = 11, SHEETS = 4;
+#else
+const int TAPS = 6, SHEETS = 2;
+#endif
+uniform sampler2D uCrack, uDeep, uGrain;
+uniform sampler2D uMirror;               // the world upside down; its fourth number is 1 / how far away
+uniform mat4 uVP;
 uniform vec4 uCrBox, uCBox;
-uniform vec2 uSize; uniform float uShine, uBlur;
+uniform vec2 uSize; uniform float uShine;                    // the picture in dots; how much light bare ice gives back seen from right above
 in vec3 vW;
 out vec4 o;
+vec4 cracks(vec2 p) { return texture(uCrack, (p - uCrBox.xy) / uCrBox.zw); }
+// A small slope in the ice sends a glance off another way. Where in the mirror image does it end up, t metres on?
+vec2 seen(vec3 i, vec2 slope, float t) {
+  vec3 r = reflect(i, normalize(vec3(-slope, 1.0)));
+  vec4 c = uVP * vec4(vW + vec3(r.xy, -max(r.z, 0.004)) * t, 1.0);
+  return c.xy / max(c.w, 0.05) / 2.4 + 0.5;
+}
+float away(float near, float d) { return d * min(gl_FragCoord.w / max(near, 1e-5) - 1.0, 400.0 / d); }     // metres from the ice to the thing mirrored in it
 void main() {
-  vec2 cu = (vW.xy - uCBox.xy) / uCBox.zw;
-  float S = texture(uDeep, cu).r;
+  float S = texture(uDeep, (vW.xy - uCBox.xy) / uCBox.zw).r;
   if (S > 0.25) discard;
-  vec4 k = texture(uCrack, (vW.xy - uCrBox.xy) / uCrBox.zw);
   vec3 v = uEye - vW; float d = length(v); v /= d;
-  vec4 n1 = noise(vW * 1.5 * vec3(0.6, 1.8, 1.0)), n2 = noise(vW * 0.3);
-  float px = d * 0.0011;                                       // thin lines never get thinner than a dot
-  float big = k.r * 0.16, fine = k.g * 0.10;
-  float lb = (1.0 - smoothstep(0.003, 0.011 + px * 0.04, big)) * 0.8, lh = 1.0 - smoothstep(0.0, 0.16, big), lf = (1.0 - smoothstep(0.010, 0.030 + px * 0.4, fine)) * smoothstep(0.50, 0.62, n2.g) * smoothstep(60.0, 12.0, d);
-  vec3 c = mix(vec3(0.006, 0.030, 0.044), vec3(0.030, 0.098, 0.122), smoothstep(0.30, 0.72, k.b));
-  c = mix(c, vec3(0.22, 0.34, 0.39), smoothstep(0.52, 0.74, k.a) * 0.45);
-  c = mix(c, vec3(0.35, 0.48, 0.53), lh * 0.16); c = mix(c, vec3(0.52, 0.64, 0.69), lf * 0.50); c = mix(c, vec3(0.72, 0.80, 0.84), lb * 0.85);
-  float dust = smoothstep(0.28, 0.80, smoothstep(-0.22, 0.03, S) + (n1.r - 0.5) * 0.9);
-  c = mix(c, SNOW, dust);
-  vec2 lamp; vec3 E = groundLight(vW.xy, vec3(0.0, 0.0, 1.0), lamp); vec3 sun = uSunC * max(uSunD.z, 0.0) * shadow(vW, vec3(0.0, 0.0, 1.0));
-  E += WARM * lamp.x * uLamp.x + FIRE * lamp.y * uLamp.y * flick() + sun;
-  // the mirror image was drawn with the same camera, so each dot finds its own at the same place
-  vec2 u = (gl_FragCoord.xy / uSize - 0.5) / 1.2 + 0.5, wob = (vec2(n1.g, n1.b) - 0.5) * 0.012 * smoothstep(0.0, 6.0, d) / (1.0 + d * 0.03);
-  vec3 clear_ = vec3(0.0), soft = vec3(0.0);
-  clear_ = textureLod(uMirror, u + wob * vec2(0.4, 1.0), 0.0).rgb;
-  float lift = uBlur * (0.004 + 0.060 / (1.0 + d * 0.2));
-  soft = (textureLod(uMirror, u + wob, uBlur * 1.4).rgb * 2.0 + textureLod(uMirror, u + wob + vec2(0.0, lift), uBlur * 2.2).rgb * 1.4 + textureLod(uMirror, u + wob - vec2(0.0, lift), uBlur * 2.2).rgb * 1.4 + textureLod(uMirror, u + wob + vec2(0.0, 2.2 * lift), uBlur * 3.0).rgb * 0.6 + textureLod(uMirror, u + wob - vec2(0.0, 2.2 * lift), uBlur * 3.0).rgb * 0.6) / 6.0;
-  float F = 0.04 + 0.96 * pow(1.0 - max(v.z, 0.0), 5.0), m = (1.0 - dust) * uShine;
-  F *= mix(1.0, 0.12, dust);
-  vec3 col = c * E * (1.0 - m) * (1.0 - F * 0.5) + clear_ * vec3(0.85, 0.95, 1.0) * m + soft * F * (1.0 - m);
-  vec3 H = normalize(uSunD + v); col += sun * pow(max(H.z, 0.0), 260.0) * (1.0 - dust) * 5.0;
+  vec4 k = cracks(vW.xy), n2 = noise(vW * 0.3), n3 = noise(vW * 1.1 + 7.0), n4 = noise(vec3(dot(vW.xy, vec2(0.86, -0.51)) * 0.22, dot(vW.xy, vec2(0.51, 0.86)) * 0.80, 0.5));
+  // right on a crack the map is too coarse for a thin line; the difference between both sides of it is not
+  vec4 kx = abs(cracks(vW.xy + vec2(0.09, 0.0)) - cracks(vW.xy - vec2(0.09, 0.0))), ky = abs(cracks(vW.xy + vec2(0.0, 0.09)) - cracks(vW.xy - vec2(0.0, 0.09)));
+  k.rg = mix(max(kx.rg, ky.rg) * 0.5, k.rg, smoothstep(vec2(0.030, 0.20), vec2(0.055, 0.37), k.rg));
+  vec3 g1 = texture(uGrain, vW.xy * vec2(0.16, 0.30)).rgb - 0.5, g2 = texture(uGrain, vW.yx * vec2(1.1, 0.8)).rgb - 0.5;
+  // clear black ice, dull patches where slush froze on, and dry snow the wind left lying
+  float frost = smoothstep(0.44, 0.66, k.a + (n3.r - 0.5) * 0.45 + g1.z * 0.12);
+  float dust = smoothstep(0.44, 0.62, smoothstep(-0.12, 0.02, S) * 0.75 + smoothstep(0.36, 0.70, n4.r) * 0.55 + (n3.g - 0.5) * 0.35 + g1.z * 0.30 + g2.z * 0.25);
+  // looking into it: dark water below, cracks standing in the ice like pale sheets
+  vec3 c = mix(vec3(0.004, 0.017, 0.026), vec3(0.020, 0.066, 0.084), smoothstep(0.30, 0.72, k.b));
+  vec3 into = refract(-v, vec3(0.0, 0.0, 1.0), 0.763);
+  vec2 dot_ = fwidth(vW.xy); float px = max(dot_.x, dot_.y), big = k.r * 0.16, fine = k.g * 0.10, sheet = 0.0;      // px: how much ice one dot covers. No line gets thinner than that, it gets fainter
+  for (int j = 1; j <= SHEETS; j++) { float z = float(j) * 0.34 / float(SHEETS); sheet += (1.0 - smoothstep(0.0, 0.014 + z * 0.05 + px * 0.06, cracks(vW.xy - into.xy / into.z * z).r * 0.16)) * (1.0 - z * 2.2); }
+  sheet *= 4.0 / float(SHEETS);
+  float line = (1.0 - smoothstep(0.0010, 0.0045 + px * 0.10, big)) / (1.0 + px * 4.0) * smoothstep(-0.30, 0.25, g2.z + g1.z + n3.b - 0.35), hair = (1.0 - smoothstep(0.002, 0.008 + px * 0.55, fine)) / (1.0 + px * 16.0) * smoothstep(0.44, 0.60, n2.g);
+  c = mix(c, vec3(0.20, 0.31, 0.36), frost * (0.34 + 0.25 * g2.z));
+  c = mix(c, vec3(0.24, 0.46, 0.53), min(sheet * 0.34 * (0.55 + 0.9 * n2.b), 0.75)); c = mix(c, vec3(0.30, 0.43, 0.48), (1.0 - smoothstep(0.0, 0.13, big)) * 0.10);
+  c = mix(c, vec3(0.50, 0.62, 0.67), hair * 0.38); c = mix(c, vec3(0.72, 0.80, 0.84), line * 0.75); c = mix(c, SNOW * (0.92 + 0.14 * n3.g), dust);
+  vec2 lamp; vec3 E = groundLight(vW.xy, vec3(0.0, 0.0, 1.0), lamp), sun = uSunC * shadow(vW, vec3(0.0, 0.0, 1.0));
+  E += WARM * lamp.x * uLamp.x + FIRE * lamp.y * uLamp.y * flick() + sun * max(uSunD.z, 0.0);
+  // Its skin: gentle hollows, crystal grain, and roughness too fine to see. Grain too far off to be seen counts as roughness.
+  float close = smoothstep(26.0, 3.0, d), rough = mix(0.016, 0.080, max(frost, max(line, hair * 0.6))) + (1.0 - close) * 0.012;
+  vec2 s = (noise(vW * 0.55).rg - 0.5) * 0.040 + g1.xy * 0.034 * smoothstep(45.0, 8.0, d) + g2.xy * 0.055 * close, h = -v.xy / max(length(v.xy), 1e-4);
+  // The mirror image was drawn with the same camera, so each dot finds its own at the same place. First: how far away is what is mirrored here?
+  vec2 u = (gl_FragCoord.xy / uSize - 0.5) / 1.2 + 0.5, size = vec2(textureSize(uMirror, 0));
+  float t = away(textureLod(uMirror, u, 2.0).a, d);
+  vec2 a = seen(-v, s, t), up = seen(-v, s + h * rough, t) - a; float lod = log2(max(length(up * size), 1.0));
+  t = away((textureLod(uMirror, a, lod).a + textureLod(uMirror, a + up, lod).a + textureLod(uMirror, a - up * 0.5, lod).a) / 3.0, d);
+  // Then gather light from all the ways the grain can send the glance. Seen from low down that is a tall, thin streak, longer the farther away the thing is.
+  a = seen(-v, s, t); up = seen(-v, s + h * rough, t) - a; vec2 side = seen(-v, s + vec2(h.y, -h.x) * rough, t) - a;
+  float lo = -min(1.9, 0.45 * v.z / rough), hi = 1.9, step_ = (hi - lo) / float(TAPS), sum = 0.0; vec3 back = vec3(0.0);
+  lod = log2(max(max(length(up * size) * step_, length(side * size) * 0.9) * 1.1, 1.5));
+  for (int j = 0; j < TAPS; j++) { float x = lo + (float(j) + 0.5) * step_, w = exp(-0.5 * x * x); back += textureLod(uMirror, a + up * x + side * ((j & 1) == 0 ? 0.6 : -0.6), lod).rgb * w; sum += w; }
+  back /= sum;
+  // Looking down, ice gives back almost nothing and one sees into it. Looking far across, it gives back nearly everything.
+  float slant = clamp(dot(normalize(vec3(-s, 1.0)), v), 0.0, 1.0) + rough * 0.5, bare = (1.0 - dust * 0.94) * (1.0 - 0.35 * frost) * (1.0 - 0.6 * line);
+  float F = (uShine + (1.0 - uShine) * pow(max(1.0 - slant, 0.0), 4.0)) * bare;
+  vec3 col = c * E * (1.0 - F) + back * F;
+  // sun or moon on the grain
+  vec3 H = normalize(uSunD + v); vec2 q = -H.xy / max(H.z, 0.05) - s; float r2 = 2.0 * (rough * rough + 0.00012);
+  col += sun * bare * (0.02 + 0.98 * pow(1.0 - max(dot(v, H), 0.0), 5.0)) * min(exp(-dot(q, q) / r2) / r2 / (10.0 * max(v.z, 0.12)), 12.0);
   o = vec4(mix(col, uHazeC, haze(vW)), 1.0);
 }`;
 
@@ -358,7 +391,7 @@ void main() {
   if (vW.z < uClip) discard;
   vec3 n = normalize(vN), c = paint(vM, 0.5, vW, n), E = mix(around(n) * 1.35, uOpen, vM == M_FARSNOW ? n.z * n.z : 0.4);
   float nl = max(dot(n, uSunD), 0.0); if (nl > 0.0) E += uSunC * nl * shadow(vW, n);
-  o = vec4(mix(c * E, uHazeC, haze(vW)), 1.0);
+  o = vec4(mix(c * E, uHazeC, haze(vW)), gl_FragCoord.w);
 }`;
 
 // ------------------------------------------------------------------ trees, brush, grass: many copies of a few shapes
@@ -401,7 +434,7 @@ void main() {
   vec3 E = vA + WARM * vL.x * uLamp.x * calm() + FIRE * vL.y * uLamp.y * flick();
   float nl = dot(n, uSunD); nl = max(nl, 0.0);
   if (nl > 0.0) E += uSunC * nl * shadow(vW, n);
-  o = vec4(mix(c * E, uHazeC, haze(vW)), 1.0);
+  o = vec4(mix(c * E, uHazeC, haze(vW)), gl_FragCoord.w);
 }`;
 
 // ------------------------------------------------------------------ shadow pictures
@@ -417,7 +450,7 @@ export const skyV = HEAD + /* glsl */`
 uniform mat4 uInv; out vec3 vD;
 void main() { vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); vec4 a = uInv * vec4(p, 1.0, 1.0), b = uInv * vec4(p, -1.0, 1.0); vD = a.xyz / a.w - b.xyz / b.w; gl_Position = vec4(p, 1.0, 1.0); }`;
 export const skyF = COMMON + /* glsl */`
-uniform sampler2D uCurtain, uCloud; uniform float uStars;
+uniform sampler2D uCurtain, uCloud; uniform float uStars;     // stars and the discs of sun and moon: 1 in the sky, 0 in the mirror image
 in vec3 vD;
 out vec4 o;
 float ss(float a, float b, float x) { return smoothstep(a, b, x); }
@@ -439,7 +472,7 @@ void main() {
       float t = fract(h.x * 91.7 + h.y * 13.1), k = length(f - (h - 0.5) * 0.7); s += vec3(0.80, 0.90, 1.0) * (1.0 - ss(0.02, 0.10, k)) * pow(t, 7.0) * 3.2 * ss(0.02, 0.2, el) * uStars * (0.8 + 0.2 * sin(uTime * (1.0 + 2.0 * h.z) + t * 60.0));
     }
     vec3 md = vec3(-0.7320, 0.3892, 0.5592); float a = acos(clamp(dot(d, md), -1.0, 1.0)); vec3 mx = normalize(cross(md, vec3(0.0, 0.0, 1.0))), my = cross(mx, md); vec2 mp = vec2(dot(d, mx), dot(d, my)) / 0.030;
-    s += vec3(0.46, 0.62, 1.0) * (0.10 * exp(-a * 9.0)); s = mix(s, vec3(0.92, 0.97, 1.05) * (1.30 - 0.75 * ss(0.44, 0.62, noise(vec3(mp * 0.9, 2.0)).r)), ss(0.0312, 0.0292, a));
+    s += vec3(0.46, 0.62, 1.0) * (0.10 * exp(-a * 9.0)); s = mix(s, vec3(0.92, 0.97, 1.05) * (1.30 - 0.75 * ss(0.44, 0.62, noise(vec3(mp * 0.9, 2.0)).r)), ss(0.0312, 0.0292, a) * uStars);
     c += s * uW.x;
   }
   if (uW.y > 0.001) {
@@ -450,11 +483,11 @@ void main() {
     if (w > 0.0) b = mix(b, texture(uCloud, vec2(((x > 0.0 ? x - 6.2832 : x + 6.2832) + 3.3) / 6.6, max(el, 0.0) / 1.65)).rg, w * 0.5);
     float cov = ss(0.50, 0.575, b.r) * ss(0.03, 0.16, el), ed = ss(-0.012, 0.045, b.r - b.g);
     vec3 cl = mix(vec3(0.36, 0.29, 0.37), vec3(1.18, 0.70, 0.44), ed); cl = mix(cl, vec3(0.30, 0.27, 0.38), ss(0.60, 0.74, b.r));
-    float a = acos(clamp(dot(d, sd), -1.0, 1.0)); s = mix(s, cl, cov * 0.92 * (1.0 - 0.6 * exp(-a * 14.0))); s += vec3(1.0, 0.62, 0.30) * (exp(-a * 11.0) * 1.1 + 14.0 * ss(0.030, 0.022, a));
+    float a = acos(clamp(dot(d, sd), -1.0, 1.0)); s = mix(s, cl, cov * 0.92 * (1.0 - 0.6 * exp(-a * 14.0))); s += vec3(1.0, 0.62, 0.30) * (exp(-a * 11.0) * 1.1 + 14.0 * uStars * ss(0.030, 0.022, a));
     c += s * 0.98 * uW.y;
   }
   if (uW.z > 0.001) { float m = noise(vec3(az * 1.6 - uTime * 0.02, el * 3.2, uTime * 0.012)).r; c += vec3(0.205, 0.325, 0.370) * mix(0.93, 1.12, ss(0.3, 0.7, m)) * uW.z; }
-  o = vec4(c, 1.0);
+  o = vec4(c, 0.0);
 }`;
 
 // ------------------------------------------------------------------ smoke, blown snow, flakes, sparks
