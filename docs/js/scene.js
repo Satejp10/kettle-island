@@ -226,7 +226,7 @@ export class World {
     for (const k in h.beasts) { const e = h.beasts[k], m = this.mesh([[0, bp.slice(e.v * 4, (e.v + e.nv) * 4), 4, US, true], [1, bn.slice(e.v * 4, (e.v + e.nv) * 4), 4, UB, false]], corners(bi, e.i, e.ni, Uint16Array)); m.box = e.box; this.beasts[k] = m; }
     this.creatures = [];                                     // filled anew before every picture: { kind, m, pose }
     const q = shape(), F = g.FLOAT; this.body = this.mesh([[0, q.p, 3, F, false], [1, q.n, 3, F, false], [2, q.c, 4, UB, true], [3, q.b, 4, UB, false]], q.i);
-    this.person = null;                                      // the figure: { bones, at, light, show }
+    this.person = null;                                      // the figure: { bones, at, light, show, shine: how strong the lantern is, open: how wide things in front of it open up }
   }
   plants() {
     const g = this.gl, { head: h, c } = this.data, n = c.p0.length, P = new Uint16Array(n * 4), N = new Uint8Array(n * 4);
@@ -431,7 +431,7 @@ export class World {
   opening(VP, cam) {
     const q = this.person, p = [q.at[0], q.at[1], q.at[2] + 0.95], w = VP[3] * p[0] + VP[7] * p[1] + VP[11] * p[2] + VP[15]; if (w < 3) return [0, 0, 0, 0];
     const x = (VP[0] * p[0] + VP[4] * p[1] + VP[8] * p[2] + VP[12]) / w, y = (VP[1] * p[0] + VP[5] * p[1] + VP[9] * p[2] + VP[13]) / w;
-    return [(x * 0.5 + 0.5) * this.W, (y * 0.5 + 0.5) * this.H, (q.open ?? 1) * 2.1 / w * this.H * 0.5 / Math.tan(cam.fov / 2), w];
+    return [(x * 0.5 + 0.5) * this.W, (y * 0.5 + 0.5) * this.H, mix(1.0, 2.35, q.open) / w * this.H * 0.5 / Math.tan(cam.fov / 2), w];
   }
   scene(VP, eye, k, pass, cam) {
     const g = this.gl, com = this.common, P = planes(VP), main = pass === 'picture', L = this.level, w = this.w, H = this.height; com.uVP = VP;

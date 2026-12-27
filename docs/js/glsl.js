@@ -241,12 +241,15 @@ vec3 glowing(int m, float t) {
 // ------------------------------------------------------------------ what stands between the eye and the figure opens up around it
 const GIVE = /* glsl */`
 uniform vec4 uHole;                      // where the figure is on the picture (dots), how far around it things in front give way, and how far off it is
-void giveWay() {
-  if (uHole.z < 1.0) return;
-  float near = uHole.w - 1.0 / gl_FragCoord.w; if (near < 0.7) return;
+float inTheWay(float a, float b) {         // a..b: how much nearer than the figure, in metres, things begin to go and are gone
+  if (uHole.z < 1.0) return 0.0;
+  float near = uHole.w - 1.0 / gl_FragCoord.w; if (near < a) return 0.0;
   vec2 q = (gl_FragCoord.xy - uHole.xy) / uHole.z; if (q.y < 0.0) q.y *= 1.7;
-  float k = smoothstep(1.0, 0.55, length(q)) * smoothstep(0.7, 2.2, near);
-  if (k > fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))))) discard;
+  return smoothstep(1.0, 0.76, length(q)) * smoothstep(a, b, near);
+}
+void giveWay(float a, float b) {
+  float k = inTheWay(a, b);
+  if (k > 0.0 && k > fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))))) discard;
 }
 `;
 
@@ -272,7 +275,7 @@ flat in int vM; flat in float vR;
 out vec4 o;
 void main() {
   if (vW.z < uClip) discard;
-  giveWay();
+  giveWay(0.35, 0.9);
   vec3 n = normalize(vN), v = normalize(uEye - vW);
   if (!gl_FrontFacing && vM != M_SNOW) n = -n;
   vec3 c = paint(vM, vR, vW, n);
@@ -313,7 +316,7 @@ in vec3 vW;
 out vec4 o;
 void main() {
   if (vW.z < uClip) discard;
-  giveWay();
+  giveWay(0.35, 0.9);
   vec2 fu = (vW.xy - uFBox.xy) / uFBox.zw, cu = (vW.xy - uCBox.xy) / uCBox.zw;
   vec4 s = texture(uCoarse, cu);
   float ins = smoothstep(0.0, 0.02, min(min(fu.x, fu.y), min(1.0 - fu.x, 1.0 - fu.y)));
@@ -465,7 +468,7 @@ void main() {
   if (vW.z < uClip) discard;
   float d = distance(vW, uEye);
   if (d < uNear && fract(dot(floor(gl_FragCoord.xy), vec2(0.754877, 0.569840))) > smoothstep(uNear * 0.35, uNear, d)) discard;   // twigs right before the eye melt away
-  giveWay();
+  giveWay(0.12, 0.5);
   vec3 n = normalize(vN), c;
   if (!gl_FrontFacing) n = -n;
   if (vM == M_NEEDLE) c = mix(mix(vec3(0.016, 0.030, 0.034), vec3(0.030, 0.046, 0.042), vR.y), mix(vec3(0.050, 0.085, 0.090), vec3(0.080, 0.110, 0.098), vR.y), vR.x);
@@ -542,13 +545,13 @@ void main() {
   vec3 side = normalize(cross(c2 - c, uEye - c)); float r = mix(uShape.y, uShape.z, pow(t, 0.8)) * 1.35;
   vW = c + side * s * r; vQ = vec2(s, t); gl_Position = uVP * vec4(vW, 1.0);
 }`;
-export const smokeF = COMMON + /* glsl */`
+export const smokeF = COMMON + GIVE + /* glsl */`
 in vec2 vQ; in vec3 vW; uniform vec4 uCol; uniform vec3 uShape; out vec4 o;
 void main() {
   if (vW.z < uClip) discard;
   float t = vQ.y, len = uShape.x * 1.3; vec3 q = vec3(vQ.x * mix(0.35, 0.9, t), t * len - uTime * 0.9, uTime * 0.10);
   float n = noise(q * 1.1).r * 0.65 + noise(q * 2.7 + 5.0).g * 0.35, body = pow(max(1.0 - vQ.x * vQ.x, 0.0), 1.4);
-  float a = body * pow(1.0 - t, 1.3) * min(1.0, t * 9.0 + 0.3) * (smoothstep(0.34, 0.60, n + 0.12 * (1.0 - t)) * 1.15 + 0.12) * uCol.a * 1.9;
+  float a = body * pow(1.0 - t, 1.3) * min(1.0, t * 9.0 + 0.3) * (smoothstep(0.34, 0.60, n + 0.12 * (1.0 - t)) * 1.15 + 0.12) * uCol.a * 1.9 * (1.0 - 0.85 * inTheWay(0.5, 1.4));
   o = vec4(mix(uCol.rgb, uHazeC, haze(vW)), clamp(a, 0.0, 0.9));
 }`;
 export const veilV = COMMON + /* glsl */`

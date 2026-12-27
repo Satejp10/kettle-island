@@ -42,7 +42,7 @@ const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10);
 function onGround() {
   const a = world.aspect || 1.6, own = { eye: walker.eye(still.matches || lift > 0), yaw: walker.yaw + spin.yaw, pitch: clamp(walker.pitch + spin.pitch, -1.45, 1.45), fov: mix(coverFov(a), walkFov(a), smooth(0, 1, settled)) };
   if (back <= 0) return own;
-  const c = chase.cam(walker.yaw, a), t = ease(back); return { eye: own.eye.map((v, i) => mix(v, c.eye[i], t)), yaw: own.yaw, pitch: mix(own.pitch, c.pitch, smooth(0, 0.6, back)), fov: mix(own.fov, c.fov, smooth(0.1, 1, back)), sharp: c.sharp, soft: smooth(0.45, 1, back) };
+  const c = chase.cam(walker.yaw, a), t = ease(back); return { eye: own.eye.map((v, i) => mix(v, c.eye[i], t)), yaw: own.yaw, pitch: mix(own.pitch, c.pitch, smooth(0, 0.6, back)), fov: mix(own.fov, c.fov, smooth(0.1, 1, back)), sharp: c.sharp, soft: 0.75 * smooth(0.45, 1, back) };
 }
 function camera() {
   const a = world.aspect || 1.6, w = onGround(), e = w.eye, f = w.fov;
@@ -117,6 +117,9 @@ canvas.addEventListener('pointerdown', (e) => {
   if (e.button > 0) return;
   hands.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), far: 0 }); try { canvas.setPointerCapture(e.pointerId); } catch { /* already gone */ }
   if (e.pointerType !== 'mouse' && !above && stick.id < 0 && e.clientX < innerWidth * 0.5) { Object.assign(stick, { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 }); $('stick').style.transform = `translate(${e.clientX}px, ${e.clientY}px)`; $('knob').style.transform = ''; $('stick').classList.add('on'); }
+  if (behind && stick.id >= 0 && hands.size === 2) {         // two fingers put down together pinch, they don't walk
+    const h = hands.get(stick.id); if (h && performance.now() - h.t < 260 && h.far < 14) { stick.id = -1; stick.dx = stick.dy = 0; $('stick').classList.remove('on'); }
+  }
   if (hands.size === 2) { const [a, b] = [...hands.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
   body.classList.add('held');
 });
@@ -128,9 +131,9 @@ canvas.addEventListener('pointermove', (e) => {
   if (e.pointerId === stick.id) {
     const x = h.x - stick.x, y = h.y - stick.y, l = Math.hypot(x, y), R = 46, k = l > R ? R / l : 1; stick.dx = x * k / R; stick.dy = y * k / R; $('knob').style.transform = `translate(${x * k}px, ${y * k}px)`;
   } else if (above || behind) {
-    const swing = above ? orbiting : circle;
-    if (hands.size > 1) { const [a, b] = [...hands.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch > 0) closer(pinch / Math.max(d, 1)); pinch = d; }
-    swing(dx / Math.min(hands.size, 2), dy / Math.min(hands.size, 2));
+    const swing = above ? orbiting : circle, two = hands.size > 1 && stick.id < 0;
+    if (two) { const [a, b] = [...hands.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch > 0) closer(pinch / Math.max(d, 1)); pinch = d; }
+    swing(two ? dx / 2 : dx, two ? dy / 2 : dy);
   } else { const m = e.pointerType === 'mouse', k = (m ? 1.5 : 2.6) / Math.max(500, Math.min(innerWidth, innerHeight * 1.6)); gaze(m ? -dx : dx, m ? -dy : dy, k); }   // the mouse pulls the picture along, a thumb steers
 });
 function letGo(e) {
@@ -213,7 +216,7 @@ function tick(dt) {
     chase.tick(dt, walker.p, walker.z, walker.v, walker.yaw); if (back === 0) person.face = walker.yaw;
     const near = Math.hypot(world.wolf[0] - walker.p[0], world.wolf[1] - walker.p[1]) < 17, on = smooth(0, 0.3, Math.max(back, lift)), wind = LOOKS.reduce((a, l, i) => a + l.wind * world.w[i], 0);
     person.tick(dt, walker.p, walker.z, { wind, mind: near ? world.wolf : null, print: behind && world.steps.length < 6000 ? tread : null });
-    world.person = { bones: person.bones, at: [...walker.p, walker.z], light: person.light, show: on, shine: on * (world.w[0] * 1.7 + world.w[1] * 0.55 + world.w[2] * 1.8) };
+    world.person = { bones: person.bones, at: [...walker.p, walker.z], light: person.light, show: on, open: chase.open * (1 - lift), shine: on * (world.w[0] * 1.7 + world.w[1] * 0.55 + world.w[2] * 1.8) };
   } else world.person = null;
   if (shown && (walker.gone > 0.15 || looked > 0.05)) settled = Math.min(1, settled + dt / 2.5);
   if ((hinting === 'walk' || hinting === 'behind') && ((walker.gone > began + 3 && looked > 0.25) || walker.gone > began + 14 || above)) hint('');

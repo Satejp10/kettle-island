@@ -6,7 +6,7 @@ A snowy storm night in a cozy cottage built in blender
 
 **Walk around it in your browser: https://satejp10.github.io/kettle-island/**
 
-A small rocky island in a frozen lake, with a log cabin, a weather hut, a boathouse, a dock, a footbridge and a camp fire. It comes in three kinds of weather: an aurora night, first light, and a storm coming in. It was modelled and lit in Blender with Python scripts, then turned into a web page where you can walk over the ice, climb the stairs to the weather hut, or look at it all from above. There is nothing to win and nothing to lose. A wolf keeps to its own tracks round the island.
+A small rocky island in a frozen lake, with a log cabin, a weather hut, a boathouse, a dock, a footbridge and a camp fire. It comes in three kinds of weather: an aurora night, first light, and a storm coming in. It was modelled and lit in Blender with Python scripts, then turned into a web page where you guide a small figure with a lantern over the ice and up the stairs to the weather hut, see it through its eyes, or look at it all from above. There is nothing to win and nothing to lose. A wolf keeps to its own tracks round the island.
 
 [![The island from above under an aurora, with lit windows, a camp fire and green light on the ice](pictures/small/aurora-night-from-above.jpg)](pictures/aurora-night-from-above.png)
 
@@ -14,13 +14,14 @@ A small rocky island in a frozen lake, with a log cabin, a weather hut, a boatho
 
 | | Computer | Phone or tablet |
 |---|---|---|
-| Walk | W A S D or the up and down arrows, Shift to run | Left thumb, push further to run |
-| Look | Drag, or click once and move the mouse (Esc lets it go), or the left and right arrows | Right thumb |
+| Walk | W A S D or the arrows, Shift to run. Or click a place to go there, twice to run | Left thumb, push further to run. Or tap a place to go there, twice to run |
+| Look | Drag to turn and tip the view, or Q and E. Scroll to come closer | Drag on the right half, pinch to come closer |
+| First person, or from behind | The round button with the figure or the eye, or V. In first person, drag to look, or click once and move the mouse (Esc lets it go), and the left and right arrows turn | The round button with the figure or the eye. In first person, the right thumb looks |
 | From above | The crow, or H. Drag to turn, scroll to come closer, click a place to stand there | The crow. Drag to turn, pinch to come closer, tap a place to stand there |
-| Tilt-shift, the blur that makes the island look like a small model | Only from above, on at first. The round button with the cabin, or T | The round button with the cabin |
+| Tilt-shift, the blur that makes the island look like a small model | From behind and from above, on at first. The round button with the cabin, or T | The round button with the cabin |
 | Weather | The dial, or 1, 2, 3 | The dial |
 
-It needs a browser with WebGL 2: Chrome, Edge, Firefox or Safari from the last three years or so. The download is about 12 MB. The page picks how fine the picture is from the graphics chip, and makes it simpler if it runs slowly. To choose it yourself, add `?quality=high`, `medium`, `low` or `basic` to the address.
+It needs a browser with WebGL 2: Chrome, Edge, Firefox or Safari from the last three years or so. The download is about 12 MB. The page picks how fine the picture is from the graphics chip, and makes it simpler if it runs slowly. To choose it yourself, add `?quality=high`, `medium`, `low` or `basic` to the address. `?view=eyes` starts in first person.
 
 ## What is in here
 
@@ -37,7 +38,8 @@ Inside `docs/`:
 |---|---|
 | `index.html` | the page, its few controls and their drawings |
 | `js/main.js` | loading, controls, cameras, change of weather |
-| `js/walk.js` | where one can walk, the wolf, the crows |
+| `js/walk.js` | where one can walk and the way there, the wolf, the crows |
+| `js/person.js`, `js/follow.js` | the figure, its shape and its walk, and the view that follows it |
 | `js/scene.js`, `js/glsl.js` | the drawing, written directly for WebGL 2 |
 | `js/load.js`, `js/maths.js` | unpacking the world, small helpers |
 | `world.png` | the island itself. It looks like grey noise because it is not a picture: models, light and the walking map are packed into it, since every web host serves pictures untouched |
@@ -100,6 +102,7 @@ This writes `docs/world.png`. Everything in between lands in `source/work/`, whi
 ```
 cd source/tests
 node tw.mjs              # walks to every place, 400 random walks, chases the wolf. Needs only Node 22 or newer
+node play.mjs            # sends the figure to every place, walking and running, and checks its feet and the view. Needs only Node
 python3 serve.py         # hosts the page as GitHub Pages does, checks that every file arrives. Needs only Python
 npm install && ./draw.sh desk.mjs    # the page's own code with pretend keys and mouse. Needs xvfb
 ```

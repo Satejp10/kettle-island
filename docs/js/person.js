@@ -104,7 +104,7 @@ export class Person {
   // stands still at p, looking along yaw
   reset(p, z, yaw) {
     this.face = yaw; this.z = z; this.was = [...p]; this.v = [0, 0]; this.lean = [0, 0]; this.phase = 0; this.pace = 0; this.go = 0; this.dip = 0; this.turn = 0; this.look = 0; this.time = 0;
-    this.feet = [-1, 1].map((s) => { const at = this.rest(p, s); return { s, at, from: [...at], yaw, up: false, u: 0, pitch: 0, timed: false }; });
+    this.feet = [-1, 1].map((s) => { const at = this.rest(p, s); return { s, at, from: [...at], yaw, up: false, u: 0, timed: false, round: 0, now: at }; });
     this.hang = null; this.tail = null; this.pose(p, z, 0);
   }
   rest(p, s, k = 0.125) { const x = p[0] + Math.cos(this.face) * s * k, y = p[1] - Math.sin(this.face) * s * k; return [x, y, this.land.floor(x, y)]; }
@@ -126,16 +126,16 @@ export class Person {
     this.feet.forEach((f, i) => {
       const q = this.phase + i * 0.5, u = q - Math.floor(q), side = mix(0.125, 0.075, run);
       if (moving) {
-        f.timed = false;
-        if (u >= duty) {                                     // in the air, on the way to where the body will be
-          if (!f.up) { f.up = true; f.from = [...f.at]; f.u0 = (u - duty) / (1 - duty); f.yaw0 = f.yaw; }
-          f.u = clamp(((u - duty) / (1 - duty) - f.u0) / Math.max(1 - f.u0, 0.2), 0, 1); const left = (1 - u) * 2 * step + duty * step * 0.94, x = p[0] + dir[0] * left, y = p[1] + dir[1] * left; f.to = this.rest([x, y], f.s, side);
+        const round = Math.floor(q);
+        if (f.up ? f.timed || f.round === round : u >= duty) { // in the air, on the way to where the body will be
+          if (!f.up || f.timed) { f.from = f.up ? f.now : [...f.at]; f.up = true; f.timed = false; f.round = round; f.u0 = Math.min(u, 0.9); f.yaw0 = f.yaw; }
+          f.u = clamp((u - f.u0) / (1 - f.u0), 0, 1); const left = (1 - u) * 2 * step + duty * step * 0.94, x = p[0] + dir[0] * left, y = p[1] + dir[1] * left; f.to = this.rest([x, y], f.s, side);
         } else if (f.up) this.down(f, print);
         f.push = f.up ? 0 : smooth(0.62, 1, u / duty);       // the heel comes up before the foot leaves the ground
       } else {
         f.push = (f.push || 0) * Math.exp(-dt * 14); const home = this.rest(p, f.s), other = this.feet[1 - i];
         if (!f.up && !other.up && (far(f.at, home) > 0.10 || Math.abs(wrap(f.yaw - this.face)) > 0.45) && (far(f.at, home) >= far(other.at, this.rest(p, other.s)) || i === 0)) { f.up = true; f.u = 0; f.from = [...f.at]; f.yaw0 = f.yaw; }
-        if (f.up) { f.timed = true; f.to = home; f.u = Math.min(1, f.u + dt / 0.26); if (f.u >= 1) this.down(f, print); }
+        if (f.up) { if (!f.timed && f.u > 0) { f.from = f.now; f.u = 0; f.yaw0 = f.yaw; } f.timed = true; f.to = home; f.u = Math.min(1, f.u + dt / 0.26); if (f.u >= 1) this.down(f, print); }
       }
     });
     // leaning into it: ahead with speed, up a slope, back when braking, aside in a turn
@@ -165,7 +165,7 @@ export class Person {
         const u = f.u, e = u * u * (3 - 2 * u), to = f.to || f.at, high = f.timed ? 0.07 : mix(0.13, 0.24, run); q = [mix(f.from[0], to[0], e), mix(f.from[1], to[1], e), mix(f.from[2], to[2], smooth(0, 0.75, u)) + high * Math.sin(Math.PI * u ** 0.8)];
         yaw = f.yaw0 + wrap(this.face + f.s * 0.09 - f.yaw0) * e; pitch = f.timed ? 0 : mix(-0.62, 0.30, smooth(0.05, 0.7, u)) * (1 - smooth(0.86, 1, u)) - 0.35 * run * Math.sin(Math.PI * Math.min(u * 1.4, 1));
       }
-      const A = axes(yaw, -pitch), toe = 0.17 * (f.push || 0); H.push(A);
+      f.now = q; const A = axes(yaw, -pitch), toe = 0.17 * (f.push || 0); H.push(A);
       return [q[0] + Math.sin(yaw) * (-0.01 + toe * 0.16), q[1] + Math.cos(yaw) * (-0.01 + toe * 0.16), q[2] + AT.ankle[2] + (f.up ? 0 : toe * 0.55)];
     });
     // hips as high as both legs allow
